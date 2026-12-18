@@ -64,8 +64,9 @@ pub struct LoopbackMonitorStatus {
 
 #[cfg(target_os = "windows")]
 pub use windows_monitor::{
-    detect_browser_media, detect_playback_fast, detect_system_locale, open_external_url,
-    restore_excluded_worker_volume, set_browser_ducking, set_excluded_worker_pid,
+    acquire_single_instance, detect_browser_media, detect_playback_fast, detect_system_locale,
+    open_external_url, restore_excluded_worker_volume, set_browser_ducking,
+    set_excluded_worker_pid, SingleInstanceGuard,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -95,4 +96,15 @@ pub fn set_excluded_worker_pid(_pid: u32) {}
 #[cfg(not(target_os = "windows"))]
 pub fn open_external_url(_url: &str) -> Result<(), String> {
     Err("Unsupported platform".to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub struct SingleInstanceGuard;
+
+#[cfg(not(target_os = "windows"))]
+pub fn acquire_single_instance(
+    _mutex_name: &str,
+    _existing_window_title: Option<&str>,
+) -> Option<SingleInstanceGuard> {
+    Some(SingleInstanceGuard)
 }

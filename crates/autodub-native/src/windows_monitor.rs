@@ -9,7 +9,9 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, RECT, TRUE,
+};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
@@ -25,7 +27,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+    CreateMutexW, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
@@ -35,8 +38,9 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_SHOWNORMAL,
+    EnumWindows, FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+    ShowWindow, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
 };
 
 use autodub_core::youtube::extract_video_id;
@@ -878,6 +882,53 @@ pub fn restore_excluded_worker_volume() {
     }
 }
 
+pub struct SingleInstanceGuard {
+    handle: HANDLE,
+}
+
+unsafe impl Send for SingleInstanceGuard {}
+unsafe impl Sync for SingleInstanceGuard {}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if !self.handle.0.is_null() {
+            unsafe {
+                let _ = CloseHandle(self.handle);
+            }
+            self.handle = HANDLE(std::ptr::null_mut());
+        }
+    }
+}
+
+/// Acquires a per-session Windows named mutex so only a single app instance runs at a time.
+/// If another instance is already running, optionally restores/focuses its window and returns `None`.
+pub fn acquire_single_instance(
+    mutex_name: &str,
+    existing_window_title: Option<&str>,
+) -> Option<SingleInstanceGuard> {
+    unsafe {
+        let Ok(handle) = CreateMutexW(None, false, &HSTRING::from(mutex_name)) else {
+            return Some(SingleInstanceGuard {
+                handle: HANDLE(std::ptr::null_mut()),
+            });
+        };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            if let Some(title) = existing_window_title {
+                if let Ok(hwnd) = FindWindowW(None, &HSTRING::from(title)) {
+                    if !hwnd.0.is_null() {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                        let _ = SetForegroundWindow(hwnd);
+                    }
+                }
+            }
+            return None;
+        }
+        Some(SingleInstanceGuard { handle })
+    }
+}
+
 /// Opens an HTTPS URL directly in the user's default web browser via Win32 `ShellExecuteW`
 /// (avoids `explorer.exe` falling back to opening Documents on query-string URLs).
 pub fn open_external_url(url: &str) -> Result<(), String> {
@@ -959,5 +1010,17 @@ mod tests {
     fn rejects_non_http_external_urls() {
         assert!(open_external_url("javascript:alert(1)").is_err());
         assert!(open_external_url("C:\\Windows\\explorer.exe").is_err());
+    }
+
+    #[test]
+    fn single_instance_mutex_blocks_second_acquire_until_dropped() {
+        let name = format!("Local\\AutoDubTestSingleInstance_{}", std::process::id());
+        let first = acquire_single_instance(&name, None);
+        assert!(first.is_some());
+        let second = acquire_single_instance(&name, None);
+        assert!(second.is_none());
+        drop(first);
+        let third = acquire_single_instance(&name, None);
+        assert!(third.is_some());
     }
 }

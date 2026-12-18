@@ -17,7 +17,7 @@ use autodub_core::{
     SUPPORTED_LANGUAGES,
 };
 use autodub_native::{
-    detect_browser_media, detect_playback_fast, detect_system_locale,
+    acquire_single_instance, detect_browser_media, detect_playback_fast, detect_system_locale,
     hotkey::{
         GlobalHotkeyManager, HotkeyAction, DEFAULT_HOTKEY, DEFAULT_OPACITY_HOTKEY,
         DEFAULT_SUB_HOTKEY, DEFAULT_VOICE_HOTKEY, HOTKEY_PRESETS, OPACITY_HOTKEY_PRESETS,
@@ -29,7 +29,7 @@ use autodub_native::{
     set_browser_ducking,
     stt_onnx::{ensure_stt_installed, is_stt_installed, stt_matches_target_lang, LocalSttEngine},
     tts_engine::{has_offline_voice_available, NativeTtsPlayer},
-    DetectedBrowserMedia, LoopbackMonitorStatus, VideoViewportRect,
+    DetectedBrowserMedia, LoopbackMonitorStatus, SingleInstanceGuard, VideoViewportRect,
 };
 
 fn default_overlay_opacity() -> f32 {
@@ -413,6 +413,7 @@ struct AppSharedState {
     stt: LocalSttEngine,
     loopback: LoopbackFallbackMonitor,
     hotkey_mgr: Arc<Mutex<Option<GlobalHotkeyManager>>>,
+    instance_guard: Arc<Mutex<Option<SingleInstanceGuard>>>,
 }
 
 impl AppSharedState {
@@ -2299,12 +2300,22 @@ async fn install_app_update(
     }
 
     state.tts.shutdown();
+    if let Ok(mut guard) = state.instance_guard.lock() {
+        guard.take();
+    }
     app.exit(0);
     Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let Some(instance_guard) = acquire_single_instance(
+        "Local\\AutoDubTranslate_SingleInstance_v1",
+        Some("Auto Dub Translate"),
+    ) else {
+        return;
+    };
+
     let persisted = load_persisted_settings();
     let initial_ui_lang = resolve_ui_lang(&persisted.config.ui_lang);
     let shared = AppSharedState {
@@ -2315,6 +2326,7 @@ pub fn run() {
         stt: LocalSttEngine::new(),
         loopback: LoopbackFallbackMonitor::new(),
         hotkey_mgr: Arc::new(Mutex::new(None)),
+        instance_guard: Arc::new(Mutex::new(Some(instance_guard))),
     };
 
     let shared_setup = shared.clone();
@@ -2407,6 +2419,9 @@ pub fn run() {
                             shared_tray.local_llm.shutdown();
                             shared_tray.tts.shutdown();
                             set_browser_ducking(1.0);
+                            if let Ok(mut guard) = shared_tray.instance_guard.lock() {
+                                guard.take();
+                            }
                             app.exit(0);
                         }
                         _ => {}

@@ -26,6 +26,11 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
 use windows::Win32::System::Threading::{
     CreateMutexW, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION,
@@ -54,6 +59,7 @@ const BROWSER_EXES: &[&str] = &["msedge.exe", "chrome.exe", "brave.exe", "opera.
 const WORKER_AUDIO_GROUP_GUID: GUID = GUID::from_u128(0xa7d0_b31e_8f2c_4e9a_9b6d_1234_5678_90ab);
 
 static EXCLUDED_WORKER_ROOT_PID: AtomicU32 = AtomicU32::new(0);
+static EXCLUDED_WORKER_JOB_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static LAST_YOUTUBE_HWND: AtomicIsize = AtomicIsize::new(0);
 
 enum MonitorCmd {
@@ -192,6 +198,102 @@ fn monitor_tx() -> &'static mpsc::SyncSender<MonitorCmd> {
 /// Registers the headless Edge TTS worker PID so its process tree is never ducked or misread as YouTube audio.
 pub fn set_excluded_worker_pid(pid: u32) {
     EXCLUDED_WORKER_ROOT_PID.store(pid, Ordering::SeqCst);
+}
+
+/// Owns a Windows Job Object configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
+/// Dropping it terminates the headless Edge worker and all its child processes atomically.
+pub struct WorkerJobGuard {
+    job: HANDLE,
+}
+
+unsafe impl Send for WorkerJobGuard {}
+unsafe impl Sync for WorkerJobGuard {}
+
+impl Drop for WorkerJobGuard {
+    fn drop(&mut self) {
+        if !self.job.0.is_null() {
+            let cur = EXCLUDED_WORKER_JOB_HANDLE.load(Ordering::SeqCst);
+            if cur == (self.job.0 as isize) {
+                EXCLUDED_WORKER_JOB_HANDLE.store(0, Ordering::SeqCst);
+            }
+            unsafe {
+                let _ = TerminateJobObject(self.job, 1);
+                let _ = CloseHandle(self.job);
+            }
+            self.job = HANDLE(std::ptr::null_mut());
+        }
+    }
+}
+
+/// Attaches a spawned worker process handle (`Child::as_raw_handle()`) to a kill-on-close Job Object.
+pub fn attach_worker_to_kill_job(raw_process_handle: usize) -> Option<WorkerJobGuard> {
+    if raw_process_handle == 0 {
+        return None;
+    }
+    unsafe {
+        let Ok(job) = CreateJobObjectW(None, None) else {
+            return None;
+        };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const core::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .is_ok();
+        if !ok {
+            let _ = CloseHandle(job);
+            return None;
+        }
+        let proc_handle = HANDLE(raw_process_handle as *mut core::ffi::c_void);
+        if AssignProcessToJobObject(job, proc_handle).is_err() {
+            let _ = CloseHandle(job);
+            return None;
+        }
+        EXCLUDED_WORKER_JOB_HANDLE.store(job.0 as isize, Ordering::SeqCst);
+        Some(WorkerJobGuard { job })
+    }
+}
+
+/// Returns `true` if a given OS PID currently exists and is alive.
+pub fn is_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut code: u32 = 0;
+        let alive = windows::Win32::System::Threading::GetExitCodeProcess(handle, &mut code)
+            .is_ok()
+            && code == 259; // STILL_ACTIVE
+        let _ = CloseHandle(handle);
+        alive
+    }
+}
+
+fn is_pid_in_worker_job(pid: u32) -> bool {
+    let job_raw = EXCLUDED_WORKER_JOB_HANDLE.load(Ordering::SeqCst);
+    if job_raw == 0 || pid == 0 {
+        return false;
+    }
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let mut in_job = BOOL(0);
+        let ok = IsProcessInJob(
+            handle,
+            Some(HANDLE(job_raw as *mut core::ffi::c_void)),
+            &mut in_job,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        ok && in_job.as_bool()
+    }
 }
 
 fn excluded_process_tree() -> HashSet<u32> {
@@ -664,7 +766,7 @@ fn inspect_browser_audio_sessions(target_pids: &HashSet<u32>, set_volume: Option
                 continue;
             };
             let pid = ctrl2.GetProcessId().unwrap_or(0);
-            if excluded.contains(&pid) {
+            if excluded.contains(&pid) || is_pid_in_worker_job(pid) {
                 // Separate Windows Volume Mixer group from normal browser sessions and keep at 100%.
                 if let Ok(sc) = ctrl.cast::<IAudioSessionControl>() {
                     let _ = sc.SetGroupingParam(&WORKER_AUDIO_GROUP_GUID, std::ptr::null());

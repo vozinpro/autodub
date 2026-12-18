@@ -64,9 +64,9 @@ pub struct LoopbackMonitorStatus {
 
 #[cfg(target_os = "windows")]
 pub use windows_monitor::{
-    acquire_single_instance, detect_browser_media, detect_playback_fast, detect_system_locale,
-    open_external_url, restore_excluded_worker_volume, set_browser_ducking,
-    set_excluded_worker_pid, SingleInstanceGuard,
+    acquire_single_instance, attach_worker_to_kill_job, detect_browser_media, detect_playback_fast,
+    detect_system_locale, is_pid_alive, open_external_url, restore_excluded_worker_volume,
+    set_browser_ducking, set_excluded_worker_pid, SingleInstanceGuard, WorkerJobGuard,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -107,4 +107,17 @@ pub fn acquire_single_instance(
     _existing_window_title: Option<&str>,
 ) -> Option<SingleInstanceGuard> {
     Some(SingleInstanceGuard)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub struct WorkerJobGuard;
+
+#[cfg(not(target_os = "windows"))]
+pub fn attach_worker_to_kill_job(_raw_process_handle: usize) -> Option<WorkerJobGuard> {
+    None
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_pid_alive(_pid: u32) -> bool {
+    false
 }

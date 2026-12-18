@@ -471,7 +471,24 @@ impl NativeTtsPlayer {
                     .await;
             }
             "female" | "male" => {
-                return self.speak_edge_neural(text, target_lang, voice_pref, speed, my_gen).await;
+                match self
+                    .speak_edge_neural(text, target_lang, voice_pref, speed, my_gen)
+                    .await
+                {
+                    Ok(finished) => return Ok(finished),
+                    Err(_) if self.generation.load(Ordering::SeqCst) == my_gen => {
+                        if let Ok(finished) = self
+                            .speak_google_tts(cache_key, text, target_lang, speed, my_gen)
+                            .await
+                        {
+                            return Ok(finished);
+                        }
+                        return self
+                            .speak_os_offline(cache_key, text, target_lang, speed, window_ms, my_gen)
+                            .await;
+                    }
+                    Err(e) => return Err(e),
+                }
             }
             _ => {}
         }
@@ -486,7 +503,32 @@ impl NativeTtsPlayer {
 
         if let Some(tier) = locked_tier {
             return match tier {
-                VoiceTier::EdgeNeural => self.speak_edge_neural(text, target_lang, "auto", speed, my_gen).await,
+                VoiceTier::EdgeNeural => {
+                    match self
+                        .speak_edge_neural(text, target_lang, "auto", speed, my_gen)
+                        .await
+                    {
+                        Ok(finished) => Ok(finished),
+                        Err(_) if self.generation.load(Ordering::SeqCst) == my_gen => {
+                            if let Ok(finished) = self
+                                .speak_google_tts(cache_key, text, target_lang, speed, my_gen)
+                                .await
+                            {
+                                return Ok(finished);
+                            }
+                            self.speak_os_offline(
+                                cache_key,
+                                text,
+                                target_lang,
+                                speed,
+                                window_ms,
+                                my_gen,
+                            )
+                            .await
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
                 VoiceTier::GoogleTts => self.speak_google_tts(cache_key, text, target_lang, speed, my_gen).await,
                 VoiceTier::OsOffline => {
                     self.speak_os_offline(cache_key, text, target_lang, speed, window_ms, my_gen)

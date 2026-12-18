@@ -11,7 +11,12 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-use crate::{restore_excluded_worker_volume, set_excluded_worker_pid};
+use crate::{
+    attach_worker_to_kill_job, is_pid_alive, restore_excluded_worker_volume,
+    set_excluded_worker_pid, WorkerJobGuard,
+};
+
+static PROFILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +37,8 @@ enum CdpActorCmd {
 
 struct WorkerState {
     child: Option<Child>,
+    job: Option<WorkerJobGuard>,
+    profile_dir: Option<PathBuf>,
     cmd_tx: Option<mpsc::Sender<CdpActorCmd>>,
     voices: Vec<EdgeVoiceInfo>,
 }
@@ -40,6 +47,8 @@ impl Default for WorkerState {
     fn default() -> Self {
         Self {
             child: None,
+            job: None,
+            profile_dir: None,
             cmd_tx: None,
             voices: Vec::new(),
         }
@@ -112,16 +121,22 @@ impl EdgeNeuralTts {
         self.stop();
         self.ready.store(false, Ordering::SeqCst);
         set_excluded_worker_pid(0);
-        if let Ok(mut guard) = self.state.lock() {
+        let old_dir = if let Ok(mut guard) = self.state.lock() {
             if let Some(tx) = guard.cmd_tx.take() {
                 let _ = tx.try_send(CdpActorCmd::Shutdown);
             }
+            guard.job.take();
             if let Some(mut child) = guard.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
             }
+            guard.profile_dir.take()
+        } else {
+            None
+        };
+        if let Some(dir) = old_dir {
+            let _ = std::fs::remove_dir_all(dir);
         }
-        let _ = std::fs::remove_dir_all(edge_profile_dir());
     }
 
     /// Starts the silent Edge headless worker in background; safe for concurrent callers.
@@ -141,14 +156,34 @@ impl EdgeNeuralTts {
             return Err("Microsoft Edge executable not found".into());
         };
 
+        // Tear down any previous worker & release its Job Object BEFORE spawning a replacement.
+        let prev_dir = if let Ok(mut guard) = self.state.lock() {
+            if let Some(tx) = guard.cmd_tx.take() {
+                let _ = tx.try_send(CdpActorCmd::Shutdown);
+            }
+            guard.job.take();
+            if let Some(mut old) = guard.child.take() {
+                let _ = old.kill();
+                let _ = old.wait();
+            }
+            guard.profile_dir.take()
+        } else {
+            None
+        };
+        if let Some(dir) = prev_dir {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        cleanup_stale_edge_profiles();
+
         let port = pick_free_port()?;
-        let profile_dir = edge_profile_dir();
+        let profile_dir = next_edge_profile_dir();
         let _ = std::fs::create_dir_all(&profile_dir);
 
         let mut cmd = Command::new(&edge_exe);
         cmd.args([
             "--headless=new",
             "--autoplay-policy=no-user-gesture-required",
+            "--edge-skip-compat-layer-relaunch",
             &format!("--remote-debugging-port={port}"),
             &format!("--user-data-dir={}", profile_dir.display()),
             "--no-first-run",
@@ -173,15 +208,22 @@ impl EdgeNeuralTts {
             .spawn()
             .map_err(|e| format!("Failed to spawn Edge TTS worker: {e}"))?;
         let pid = child.id();
+        #[cfg(target_os = "windows")]
+        let job = {
+            use std::os::windows::io::AsRawHandle;
+            attach_worker_to_kill_job(child.as_raw_handle() as usize)
+        };
+        #[cfg(not(target_os = "windows"))]
+        let job = attach_worker_to_kill_job(0);
+
         set_excluded_worker_pid(pid);
         restore_excluded_worker_volume();
 
         {
             let mut guard = self.state.lock().map_err(|_| "Worker mutex error".to_string())?;
-            if let Some(mut old) = guard.child.take() {
-                let _ = old.kill();
-            }
+            guard.job = job;
             guard.child = Some(child);
+            guard.profile_dir = Some(profile_dir);
         }
 
         // Wait up to 6s for CDP /json endpoint
@@ -287,6 +329,7 @@ impl EdgeNeuralTts {
         let lang_json = serde_json::to_string(target_lang).unwrap_or_else(|_| "\"vi\"".into());
         let pref_json = serde_json::to_string(voice_pref).unwrap_or_else(|_| "\"auto\"".into());
         let clamped_rate = rate.clamp(0.75, 2.1);
+        let watchdog_ms = ((text.chars().count() as u64).saturating_mul(95) + 6500).clamp(10_000, 26_000);
 
         let expr = format!(
             r#"new Promise((resolve) => {{
@@ -371,9 +414,9 @@ impl EdgeNeuralTts {
                     const watchdog = setTimeout(() => {{
                         if (window.__autodubGen === myToken) {{
                             try {{ speechSynthesis.cancel(); }} catch {{}}
-                            resolve("DONE");
+                            resolve("WATCHDOG_TIMEOUT");
                         }}
-                    }}, 26000);
+                    }}, {watchdog_ms});
 
                     const next = () => {{
                         if (window.__autodubGen !== myToken) {{
@@ -421,16 +464,19 @@ impl EdgeNeuralTts {
             }})"#
         );
 
-        let eval_res = tokio::time::timeout(
+        let eval_res = match tokio::time::timeout(
             Duration::from_secs(30),
             eval_on_tx(&tx, expr, true),
         )
         .await
-        .map_err(|_| "Edge Neural utterance timed out".to_string())?;
+        {
+            Ok(inner) => inner,
+            Err(_) => Err("Edge Neural utterance timed out".to_string()),
+        };
         let res = match eval_res {
             Ok(v) => v,
             Err(e) => {
-                // Edge process or websocket dropped; mark unready so next call respawns cleanly.
+                // Edge process or websocket dropped/timed out; mark unready so next call respawns cleanly.
                 self.ready.store(false, Ordering::SeqCst);
                 if let Ok(mut guard) = self.state.lock() {
                     guard.cmd_tx = None;
@@ -439,6 +485,13 @@ impl EdgeNeuralTts {
             }
         };
         let status_str = res.as_str().unwrap_or("");
+        if status_str == "WATCHDOG_TIMEOUT" {
+            self.ready.store(false, Ordering::SeqCst);
+            if let Ok(mut guard) = self.state.lock() {
+                guard.cmd_tx = None;
+            }
+            return Err("Edge Neural synthesis stalled".into());
+        }
         if status_str == "NO_VOICE" {
             return Err(format!("No Edge voice found for {target_lang}"));
         }
@@ -558,12 +611,59 @@ fn pick_free_port() -> Result<u16, String> {
         .map_err(|e| format!("Failed to read port: {e}"))
 }
 
-fn edge_profile_dir() -> PathBuf {
+fn autodub_data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     base.join("AutoDubTranslate")
-        .join(format!("edge-neural-tts-{}", std::process::id()))
+}
+
+fn next_edge_profile_dir() -> PathBuf {
+    let seq = PROFILE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    autodub_data_dir().join(format!("edge-neural-tts-{}-{seq}", std::process::id()))
+}
+
+fn cleanup_stale_edge_profiles() {
+    let root = autodub_data_dir();
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return;
+    };
+    let my_pid = std::process::id();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(rest) = name.strip_prefix("edge-neural-tts-") else {
+            if name == "edge-neural-tts" {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+            continue;
+        };
+        let owner_pid = rest
+            .split('-')
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        if owner_pid != 0 && owner_pid != my_pid && !is_pid_alive(owner_pid) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_dir_increments_cleanly_for_respawns() {
+        let p1 = next_edge_profile_dir();
+        let p2 = next_edge_profile_dir();
+        assert_ne!(p1, p2);
+    }
 }
 
 fn find_msedge_exe() -> Option<PathBuf> {

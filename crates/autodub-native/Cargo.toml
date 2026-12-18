@@ -1,0 +1,44 @@
+[package]
+name = "autodub-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native OS layer for Auto Dub Translate (Windows UIA/SMTC YouTube detector, WASAPI per-app ducking, WASAPI loopback VAD fallback, and Rust TTS playback)"
+
+[dependencies]
+autodub-core = { path = "../autodub-core" }
+futures-util = "0.3"
+libloading = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
+rodio = { version = "0.20", default-features = false, features = ["symphonia-mp3", "symphonia-wav"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "time", "rt", "net", "macros"] }
+tokio-tungstenite = "0.26"
+urlencoding = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+cpal = "0.15"
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Control",
+    "Media_Core",
+    "Media_SpeechSynthesis",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

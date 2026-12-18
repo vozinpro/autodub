@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "自動 (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "重設預設"
+                 },
+    "btnTest":  {
+                    "message":  "試聽"
+                },
+    "btnTestShort":  {
+                         "message":  "測試"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: 已開啟 (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: 點擊啟用語音"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: 載入字幕失敗"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: 正在載入字幕..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: 無字幕"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: 已關閉 (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: 同語言影片已略過 (點擊強制開啟)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: 正在配音"
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: 正在翻譯..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "自動略過同語言影片"
+                    },
+    "chkAutoSync":  {
+                        "message":  "自動配合對白長度調整語速"
+                    },
+    "chkShowSub":  {
+                       "message":  "在播放器顯示翻譯字幕"
+                   },
+    "extDesc":  {
+                    "message":  "自動翻譯並為 YouTube 影片配音，提供符合您語言習慣的自然旁白與多種自選音色。"
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "Edge 無  語音 -\u003e 自動使用 Google TTS MP3。"
+                    },
+    "hintVoices":  {
+                       "message":  "Edge 已就緒  個  語音。"
+                   },
+    "lblDuck":  {
+                    "message":  "配音時原影片音量"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "Edge 語音 (使用 Edge Neural 時)"
+                     },
+    "lblEndpoint":  {
+                        "message":  "API 端點位址"
+                    },
+    "lblModel":  {
+                     "message":  "模型名稱"
+                 },
+    "lblRate":  {
+                    "message":  "語速"
+                },
+    "lblTargetLang":  {
+                          "message":  "配音語言 (目標語言)"
+                      },
+    "lblTranslator":  {
+                          "message":  "翻譯引擎"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "語音引擎"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "正在試聽: "
+                        },
+    "msgTestErr":  {
+                       "message":  "試聽失敗: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "正在載入試聽語音 ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "試聽正常 ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "正在試聽 ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "自動跟隨 Edge ()"
+                    },
+    "optTrFree":  {
+                      "message":  "免費雲端翻譯 (0% GPU/NPU)"
+                  },
+    "optTrLocal":  {
+                       "message":  "本地 NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "自動 (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "僅 Edge Neural (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (通用備援)"
+                     },
+    "shortcutHint":  {
+                         "message":  "快捷鍵:"
+                     },
+    "stBlocked":  {
+                      "message":  "請點擊影片以允許語音播放"
+                  },
+    "stepCache":  {
+                      "message":  "讀取快取"
+                  },
+    "stepDetectLang":  {
+                           "message":  "偵測語言"
+                       },
+    "stepFetchSub":  {
+                         "message":  "取得字幕"
+                     },
+    "stepInit":  {
+                     "message":  "初始化"
+                 },
+    "stepTokenCc":  {
+                        "message":  "取得字幕權杖"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "等待廣告"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "讀取頁面"
+                      },
+    "stError":  {
+                    "message":  "無法載入字幕"
+                },
+    "stLoading":  {
+                      "message":  "正在載入字幕..."
+                  },
+    "stNoCap":  {
+                    "message":  "此影片沒有字幕"
+                },
+    "stNoVid":  {
+                    "message":  "請開啟影片頁面 ()"
+                },
+    "stOff":  {
+                  "message":  "此分頁已關閉"
+              },
+    "stOpenYt":  {
+                     "message":  "開啟 YouTube 影片即可開始配音"
+                 },
+    "stReady":  {
+                    "message":  "就緒  (/ 句)"
+                },
+    "stSkipped":  {
+                      "message":  "同語言影片 () — 已自動略過"
+                  },
+    "stSpeaking":  {
+                       "message":  "正在配音  (/ 句)"
+                   },
+    "stTranslating":  {
+                          "message":  "正在翻譯為 ..."
+                      },
+    "stWaiting":  {
+                      "message":  "等待啟動 ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: 請點擊影片以允許語音播放"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: 無法載入字幕"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): 已強制為此影片開啟"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: 此影片沒有字幕"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): 關閉"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): 開啟 ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): 就緒 ( 句)"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): 同語言影片 (已略過)"
+                     },
+    "btnDonate":  {
+                      "message":  "請喝杯咖啡"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: 翻譯並朗讀選取文字"
+                         },
+    "btnEnableSite":  {
+                          "message":  "在此網站啟用 Auto-Dub"
+                      }
+}

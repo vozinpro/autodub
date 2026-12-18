@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Dub Subtitle</title>
+  <link rel="stylesheet" href="overlay.css" />
+</head>
+<body>
+  <div id="overlayCard" class="overlay-card" data-tauri-drag-region>
+    <div class="overlay-bar" data-tauri-drag-region>
+      <span id="overlayDragHint" class="drag-hint" data-tauri-drag-region>⋮⋮ 78%</span>
+      <div class="bar-actions">
+        <button id="btnOpDown" class="mini-btn" type="button" title="Giảm nền">◐-</button>
+        <button id="btnOpUp" class="mini-btn" type="button" title="Tăng nền">◐+</button>
+        <button id="btnFontDown" class="mini-btn" type="button" title="Chữ nhỏ">A-</button>
+        <button id="btnFontUp" class="mini-btn" type="button" title="Chữ lớn">A+</button>
+        <button id="btnHideOverlay" class="mini-btn" type="button" title="Ẩn phụ đề">✕</button>
+      </div>
+    </div>
+
+    <div id="calibPill" class="calib-pill" aria-live="polite">
+      <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="calibCheck" class="calib-check" aria-hidden="true">✓</span>
+      <span id="calibText" class="calib-text"></span>
+      <span class="calib-track"><span id="calibFill" class="calib-fill"></span></span>
+    </div>
+    <div id="overlaySubTr" class="sub-tr" data-tauri-drag-region></div>
+    <div id="overlaySubSrc" class="sub-src" data-tauri-drag-region></div>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>

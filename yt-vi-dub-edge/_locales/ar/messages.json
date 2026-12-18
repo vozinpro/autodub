@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "Auto (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "إعادة ضبط"
+                 },
+    "btnTest":  {
+                    "message":  "تجربة"
+                },
+    "btnTestShort":  {
+                         "message":  "فحص"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: Active (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: Click to enable audio"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: Failed to load captions"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: Loading captions..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: No captions"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: Off (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: Same language - auto-skipped (click to force)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: Dubbing..."
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: Translating..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "تخطي الفيديوهات بلغتي تلقائياً"
+                    },
+    "chkAutoSync":  {
+                        "message":  "مزامنة السرعة تلقائياً"
+                    },
+    "chkShowSub":  {
+                       "message":  "إظهار الترجمة المترجمة"
+                   },
+    "extDesc":  {
+                    "message":  "ترجمة ودبلجة فيديوهات يوتيوب تلقائيًا بصوت طبيعي بلغتك المفضلة مع خيارات صوت متنوعة."
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "0 Edge voices for  -\u003e Using Google TTS MP3."
+                    },
+    "hintVoices":  {
+                       "message":  "Edge has  voice(s) ready for ."
+                   },
+    "lblDuck":  {
+                    "message":  "صوت الفيديو الأصلي أثناء الدبلجة"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "صوت Edge"
+                     },
+    "lblEndpoint":  {
+                        "message":  "API Endpoint (OpenAI / Ollama)"
+                    },
+    "lblModel":  {
+                     "message":  "Model Name"
+                 },
+    "lblRate":  {
+                    "message":  "سرعة النطق"
+                },
+    "lblTargetLang":  {
+                          "message":  "لغة الدبلجة (الهدف)"
+                      },
+    "lblTranslator":  {
+                          "message":  "محرك الترجمة"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "محرك الصوت"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "Testing voice: "
+                        },
+    "msgTestErr":  {
+                       "message":  "Test failed: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "Loading test audio ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "Test audio OK ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "Playing test audio ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "تلقائي (Edge: )"
+                    },
+    "optTrFree":  {
+                      "message":  "Free Cloud Translate (0% GPU/NPU)"
+                  },
+    "optTrLocal":  {
+                       "message":  "Local NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "Auto (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "Edge Neural only (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (Universal fallback)"
+                     },
+    "shortcutHint":  {
+                         "message":  "اختصار:"
+                     },
+    "stBlocked":  {
+                      "message":  "انقر على الفيديو للسماح بالصوت"
+                  },
+    "stepCache":  {
+                      "message":  "قراءة الذاكرة"
+                  },
+    "stepDetectLang":  {
+                           "message":  "فحص اللغة"
+                       },
+    "stepFetchSub":  {
+                         "message":  "جلب الترجمة"
+                     },
+    "stepInit":  {
+                     "message":  "تهيئة"
+                 },
+    "stepTokenCc":  {
+                        "message":  "تفعيل الترجمة"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "انتظار الإعلان"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "قراءة الصفحة"
+                      },
+    "stError":  {
+                    "message":  "Could not load captions"
+                },
+    "stLoading":  {
+                      "message":  "جاري تحميل الترجمة..."
+                  },
+    "stNoCap":  {
+                    "message":  "لا توجد ترجمة متاحة"
+                },
+    "stNoVid":  {
+                    "message":  "Open a video page ()"
+                },
+    "stOff":  {
+                  "message":  "متوقف في هذا التبويب"
+              },
+    "stOpenYt":  {
+                     "message":  "افتح فيديو يوتيوب للبدء"
+                 },
+    "stReady":  {
+                    "message":  "جاهز  (/)"
+                },
+    "stSkipped":  {
+                      "message":  "نفس اللغة () — تم التخطي"
+                  },
+    "stSpeaking":  {
+                       "message":  "جاري الدبلجة  (/)"
+                   },
+    "stTranslating":  {
+                          "message":  "جاري الترجمة إلى ..."
+                      },
+    "stWaiting":  {
+                      "message":  "Waiting to start ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: Click video to allow speech audio"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: Could not load captions"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): Forced on for this video"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: This video has no captions"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): إيقاف"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): تشغيل ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): جاهز ( سطر)"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): نفس اللغة (تم التخطي)"
+                     },
+    "btnDonate":  {
+                      "message":  "ادعمني بقهوة"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: ترجمة وقراءة النص المحدد"
+                         },
+    "btnEnableSite":  {
+                          "message":  "تفعيل Auto-Dub على هذا الموقع"
+                      }
+}

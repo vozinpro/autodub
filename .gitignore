@@ -1,0 +1,35 @@
+# Rust / Cargo build outputs (keep Cargo.lock tracked for reproducible builds)
+target/
+**/target/
+**/*.rs.bk
+**/*.pdb
+
+# Compiled binaries & local installers
+dist/
+*.exe
+*.msi
+*.msix
+*.dmg
+*.app
+*.apk
+*.aab
+*.ipa
+*.so
+*.dylib
+*.dll
+*.a
+
+# Node / Tauri generated mobile/build artifacts
+node_modules/
+apps/autodub-tauri/src-tauri/gen/
+
+# Logs, caches & local model downloads
+*.log
+*.tmp
+.cache/
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

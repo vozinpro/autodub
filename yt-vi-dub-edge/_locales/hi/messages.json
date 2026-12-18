@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "Auto (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "रीसेट"
+                 },
+    "btnTest":  {
+                    "message":  "टेस्ट"
+                },
+    "btnTestShort":  {
+                         "message":  "जांच"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: Active (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: Click to enable audio"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: Failed to load captions"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: Loading captions..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: No captions"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: Off (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: Same language - auto-skipped (click to force)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: Dubbing..."
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: Translating..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "मेरी भाषा के वीडियो स्वतः छोड़ें"
+                    },
+    "chkAutoSync":  {
+                        "message":  "संवाद के अनुसार गति समायोजित करें"
+                    },
+    "chkShowSub":  {
+                       "message":  "अनुवादित कैप्शन दिखाएं"
+                   },
+    "extDesc":  {
+                    "message":  "अपनी पसंदीदा भाषा और आवाज़ के साथ YouTube वीडियो का स्वतः अनुवाद व स्वाभाविक वॉइस-ओवर डबिंग पाएं।"
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "0 Edge voices for  -\u003e Using Google TTS MP3."
+                    },
+    "hintVoices":  {
+                       "message":  "Edge has  voice(s) ready for ."
+                   },
+    "lblDuck":  {
+                    "message":  "डबिंग के दौरान मूल वीडियो वॉल्यूम"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "Edge आवाज़"
+                     },
+    "lblEndpoint":  {
+                        "message":  "API Endpoint (OpenAI / Ollama)"
+                    },
+    "lblModel":  {
+                     "message":  "Model Name"
+                 },
+    "lblRate":  {
+                    "message":  "बोलने की गति"
+                },
+    "lblTargetLang":  {
+                          "message":  "डबिंग भाषा (लक्ष्य)"
+                      },
+    "lblTranslator":  {
+                          "message":  "अनुवाद इंजन"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "वॉयस इंजन"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "Testing voice: "
+                        },
+    "msgTestErr":  {
+                       "message":  "Test failed: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "Loading test audio ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "Test audio OK ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "Playing test audio ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "स्वतः (Edge: )"
+                    },
+    "optTrFree":  {
+                      "message":  "Free Cloud Translate (0% GPU/NPU)"
+                  },
+    "optTrLocal":  {
+                       "message":  "Local NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "Auto (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "Edge Neural only (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (Universal fallback)"
+                     },
+    "shortcutHint":  {
+                         "message":  "शॉर्टकट:"
+                     },
+    "stBlocked":  {
+                      "message":  "ऑडियो अनुमति के लिए वीडियो पर क्लिक करें"
+                  },
+    "stepCache":  {
+                      "message":  "कैश पढ़ना"
+                  },
+    "stepDetectLang":  {
+                           "message":  "भाषा जांच"
+                       },
+    "stepFetchSub":  {
+                         "message":  "कैप्शन लाना"
+                     },
+    "stepInit":  {
+                     "message":  "प्रारंभ हो रहा है"
+                 },
+    "stepTokenCc":  {
+                        "message":  "कैप्शन सक्रियण"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "विज्ञापन की प्रतीक्षा"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "पृष्ठ पढ़ना"
+                      },
+    "stError":  {
+                    "message":  "Could not load captions"
+                },
+    "stLoading":  {
+                      "message":  "कैप्शन लोड हो रहे हैं..."
+                  },
+    "stNoCap":  {
+                    "message":  "कोई कैप्शन उपलब्ध नहीं"
+                },
+    "stNoVid":  {
+                    "message":  "Open a video page ()"
+                },
+    "stOff":  {
+                  "message":  "इस टैब पर बंद"
+              },
+    "stOpenYt":  {
+                     "message":  "शुरू करने के लिए YouTube वीडियो खोलें"
+                 },
+    "stReady":  {
+                    "message":  "तैयार  (/)"
+                },
+    "stSkipped":  {
+                      "message":  "समान भाषा () — स्वतः छोड़ा गया"
+                  },
+    "stSpeaking":  {
+                       "message":  "डबिंग  (/)"
+                   },
+    "stTranslating":  {
+                          "message":  " में अनुवाद हो रहा है..."
+                      },
+    "stWaiting":  {
+                      "message":  "Waiting to start ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: Click video to allow speech audio"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: Could not load captions"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): Forced on for this video"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: This video has no captions"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): बंद"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): चालू ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): तैयार ( पंक्तियाँ)"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): समान भाषा (छोड़ा गया)"
+                     },
+    "btnDonate":  {
+                      "message":  "कॉफ़ी भेंट करें"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: चयनित पाठ का अनुवाद व वाचन करें"
+                         },
+    "btnEnableSite":  {
+                          "message":  "इस साइट पर Auto-Dub सक्षम करें"
+                      }
+}

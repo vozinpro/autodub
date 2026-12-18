@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "Auto (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "รีเซ็ต"
+                 },
+    "btnTest":  {
+                    "message":  "ทดสอบ"
+                },
+    "btnTestShort":  {
+                         "message":  "ตรวจ"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: Active (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: Click to enable audio"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: Failed to load captions"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: Loading captions..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: No captions"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: Off (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: Same language - auto-skipped (click to force)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: Dubbing..."
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: Translating..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "ข้ามวิดีโอที่เป็นภาษาของคุณอัตโนมัติ"
+                    },
+    "chkAutoSync":  {
+                        "message":  "ปรับความเร็วตามบทสนทนาอัตโนมัติ"
+                    },
+    "chkShowSub":  {
+                       "message":  "แสดงคำบรรยายที่แปลบนวิดีโอ"
+                   },
+    "extDesc":  {
+                    "message":  "แปลและพากย์เสียงวิดีโอ YouTube อัตโนมัติ ด้วยเสียงบรรยายที่เป็นธรรมชาติในภาษาที่คุณเลือกได้เอง"
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "0 Edge voices for  -\u003e Using Google TTS MP3."
+                    },
+    "hintVoices":  {
+                       "message":  "Edge has  voice(s) ready for ."
+                   },
+    "lblDuck":  {
+                    "message":  "ระดับเสียงวิดีโอต้นฉบับขณะพากย์"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "เสียง Edge"
+                     },
+    "lblEndpoint":  {
+                        "message":  "API Endpoint (OpenAI / Ollama)"
+                    },
+    "lblModel":  {
+                     "message":  "Model Name"
+                 },
+    "lblRate":  {
+                    "message":  "ความเร็วเสียง"
+                },
+    "lblTargetLang":  {
+                          "message":  "ภาษาที่พากย์เสียง (ปลายทาง)"
+                      },
+    "lblTranslator":  {
+                          "message":  "ระบบแปลภาษา"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "ระบบเสียง"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "Testing voice: "
+                        },
+    "msgTestErr":  {
+                       "message":  "Test failed: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "Loading test audio ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "Test audio OK ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "Playing test audio ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "อัตโนมัติ (Edge: )"
+                    },
+    "optTrFree":  {
+                      "message":  "Free Cloud Translate (0% GPU/NPU)"
+                  },
+    "optTrLocal":  {
+                       "message":  "Local NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "Auto (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "Edge Neural only (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (Universal fallback)"
+                     },
+    "shortcutHint":  {
+                         "message":  "ปุ่มลัด:"
+                     },
+    "stBlocked":  {
+                      "message":  "คลิกที่วิดีโอเพื่อเปิดเสียง"
+                  },
+    "stepCache":  {
+                      "message":  "กำลังอ่านแคช"
+                  },
+    "stepDetectLang":  {
+                           "message":  "กำลังตรวจภาษา"
+                       },
+    "stepFetchSub":  {
+                         "message":  "กำลังโหลดคำบรรยาย"
+                     },
+    "stepInit":  {
+                     "message":  "กำลังเริ่มต้น"
+                 },
+    "stepTokenCc":  {
+                        "message":  "กำลังเปิดคำบรรยาย"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "รอโฆษณา"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "กำลังอ่านหน้า"
+                      },
+    "stError":  {
+                    "message":  "Could not load captions"
+                },
+    "stLoading":  {
+                      "message":  "กำลังโหลดคำบรรยาย..."
+                  },
+    "stNoCap":  {
+                    "message":  "วิดีโอนี้ไม่มีคำบรรยาย"
+                },
+    "stNoVid":  {
+                    "message":  "Open a video page ()"
+                },
+    "stOff":  {
+                  "message":  "ปิดชั่วคราวในแท็บนี้"
+              },
+    "stOpenYt":  {
+                     "message":  "เปิดวิดีโอ YouTube เพื่อเริ่มพากย์"
+                 },
+    "stReady":  {
+                    "message":  "พร้อม  (/)"
+                },
+    "stSkipped":  {
+                      "message":  "ภาษาเดียวกัน () — ข้ามอัตโนมัติ"
+                  },
+    "stSpeaking":  {
+                       "message":  "กำลังพากย์  (/)"
+                   },
+    "stTranslating":  {
+                          "message":  "กำลังแปลเป็น ..."
+                      },
+    "stWaiting":  {
+                      "message":  "Waiting to start ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: Click video to allow speech audio"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: Could not load captions"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): Forced on for this video"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: This video has no captions"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): ปิด"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): เปิด ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): พร้อม ( ประโยค)"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): ภาษาเดียวกัน (ข้าม)"
+                     },
+    "btnDonate":  {
+                      "message":  "เลี้ยงกาแฟ"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: แปลและอ่านข้อความที่เลือก"
+                         },
+    "btnEnableSite":  {
+                          "message":  "เปิดใช้ Auto-Dub บนเว็บไซต์นี้"
+                      }
+}

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Dub Translate</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-badge" id="headerBadge">EN</div>
+        <div>
+          <h1 data-i18n="extName">Auto Dub Translate</h1>
+          <p class="subtitle" id="tabStatusText">Edge Neural TTS</p>
+        </div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="enabledToggle" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <div id="siteEnableBar" class="site-bar hidden">
+      <button type="button" id="enableSiteBtn" class="site-btn" data-i18n="btnEnableSite">Enable Auto-Dub on this site</button>
+    </div>
+
+    <main class="controls">
+      <section class="card">
+        <div class="field-row">
+          <label for="targetLangSelect" data-i18n="lblTargetLang">Dubbing Language (Target)</label>
+        </div>
+        <select id="targetLangSelect"></select>
+        <label class="check-row">
+          <input type="checkbox" id="autoDetectToggle" />
+          <span data-i18n="chkAutoSkip">Auto-skip videos in my language</span>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="field-row">
+          <label for="ttsEngineSelect" data-i18n="lblTtsEngine">Voice Engine</label>
+          <button type="button" id="testVoiceBtn" class="btn-mini" data-i18n="btnTest">Test</button>
+        </div>
+        <select id="ttsEngineSelect">
+          <option value="auto" data-i18n="optTtsAuto">Auto (Edge Neural -> Google TTS MP3)</option>
+          <option value="edge_speech" data-i18n="optTtsEdge">Edge Neural only (Web Speech API)</option>
+          <option value="google_tts" data-i18n="optTtsGoogle">Google TTS MP3 (Universal fallback)</option>
+        </select>
+
+        <label class="sub-label" for="voiceSelect" data-i18n="lblEdgeVoice">Edge Voice (when using Edge Neural)</label>
+        <select id="voiceSelect"></select>
+        <p id="voiceHintText" class="hint"></p>
+      </section>
+
+      <section class="card">
+        <div class="field-row">
+          <label for="rateRange" data-i18n="lblRate">Speech Speed</label>
+          <span class="val-pill" id="rateValue">1.12x</span>
+        </div>
+        <input type="range" id="rateRange" min="0.8" max="1.8" step="0.02" />
+
+        <label class="check-row">
+          <input type="checkbox" id="autoSyncToggle" />
+          <span data-i18n="chkAutoSync">Auto-adjust speed to fit dialogue</span>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="field-row">
+          <label for="duckRange" data-i18n="lblDuck">Original video volume while dubbing</label>
+          <span class="val-pill" id="duckValue">18%</span>
+        </div>
+        <input type="range" id="duckRange" min="0" max="0.7" step="0.02" />
+
+        <label class="check-row">
+          <input type="checkbox" id="subtitleToggle" />
+          <span data-i18n="chkShowSub">Show translated captions on player</span>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="field-row">
+          <label for="modeSelect" data-i18n="lblTranslator">Translation Engine</label>
+        </div>
+        <select id="modeSelect">
+          <option value="google_free" data-i18n="optTrFree">Free Cloud Translate (0% GPU/NPU)</option>
+          <option value="local_llm" data-i18n="optTrLocal">Local NPU / Ollama (localhost)</option>
+        </select>
+
+        <div id="localLlmBox" class="local-box hidden">
+          <label class="sub-label" for="localEndpointInput" data-i18n="lblEndpoint">API Endpoint (OpenAI / Ollama)</label>
+          <input type="text" id="localEndpointInput" placeholder="http://localhost:11434/v1/chat/completions" />
+
+          <label class="sub-label" for="localModelInput" data-i18n="lblModel">Model Name</label>
+          <div class="inline-group">
+            <input type="text" id="localModelInput" placeholder="qwen2.5:3b" />
+            <button type="button" id="testLocalBtn" class="btn-mini" data-i18n="btnTestShort">Check</button>
+          </div>
+          <p id="localTestStatus" class="hint"></p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span><span data-i18n="shortcutHint">Shortcut:</span> <kbd>Alt</kbd> + <kbd>V</kbd></span>
+      <div class="footer-actions">
+        <button type="button" id="donateBtn" class="donate-btn" title="admin@d3s.one">☕ <span data-i18n="btnDonate">Coffee</span></button>
+        <button type="button" id="resetBtn" class="link-btn" data-i18n="btnReset">Reset</button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="../shared/languages.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

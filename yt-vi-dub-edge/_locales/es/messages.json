@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "Auto (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "Restablecer"
+                 },
+    "btnTest":  {
+                    "message":  "Probar"
+                },
+    "btnTestShort":  {
+                         "message":  "Probar"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: Active (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: Click to enable audio"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: Failed to load captions"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: Loading captions..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: No captions"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: Off (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: Same language - auto-skipped (click to force)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: Dubbing..."
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: Translating..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "Omitir videos en mi idioma"
+                    },
+    "chkAutoSync":  {
+                        "message":  "Ajustar velocidad al diálogo"
+                    },
+    "chkShowSub":  {
+                       "message":  "Mostrar subtítulos traducidos"
+                   },
+    "extDesc":  {
+                    "message":  "Traduce y dobla videos de YouTube automáticamente con una narración natural en tu idioma y voz a elección."
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "0 Edge voices for  -\u003e Using Google TTS MP3."
+                    },
+    "hintVoices":  {
+                       "message":  "Edge has  voice(s) ready for ."
+                   },
+    "lblDuck":  {
+                    "message":  "Volumen original al doblar"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "Voz de Edge"
+                     },
+    "lblEndpoint":  {
+                        "message":  "API Endpoint (OpenAI / Ollama)"
+                    },
+    "lblModel":  {
+                     "message":  "Model Name"
+                 },
+    "lblRate":  {
+                    "message":  "Velocidad"
+                },
+    "lblTargetLang":  {
+                          "message":  "Idioma de doblaje (Destino)"
+                      },
+    "lblTranslator":  {
+                          "message":  "Motor de traducción"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "Motor de voz"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "Testing voice: "
+                        },
+    "msgTestErr":  {
+                       "message":  "Test failed: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "Loading test audio ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "Test audio OK ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "Playing test audio ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "Auto (Edge: )"
+                    },
+    "optTrFree":  {
+                      "message":  "Free Cloud Translate (0% GPU/NPU)"
+                  },
+    "optTrLocal":  {
+                       "message":  "Local NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "Auto (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "Edge Neural only (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (Universal fallback)"
+                     },
+    "shortcutHint":  {
+                         "message":  "Atajo:"
+                     },
+    "stBlocked":  {
+                      "message":  "Haz clic en el video para permitir audio"
+                  },
+    "stepCache":  {
+                      "message":  "leyendo caché"
+                  },
+    "stepDetectLang":  {
+                           "message":  "detectando idioma"
+                       },
+    "stepFetchSub":  {
+                         "message":  "obteniendo subtítulos"
+                     },
+    "stepInit":  {
+                     "message":  "inicializando"
+                 },
+    "stepTokenCc":  {
+                        "message":  "activando subtítulos"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "esperando anuncio"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "leyendo página"
+                      },
+    "stError":  {
+                    "message":  "Could not load captions"
+                },
+    "stLoading":  {
+                      "message":  "Cargando subtítulos..."
+                  },
+    "stNoCap":  {
+                    "message":  "Sin subtítulos disponibles"
+                },
+    "stNoVid":  {
+                    "message":  "Open a video page ()"
+                },
+    "stOff":  {
+                  "message":  "Pausado en esta pestaña"
+              },
+    "stOpenYt":  {
+                     "message":  "Abre un video de YouTube"
+                 },
+    "stReady":  {
+                    "message":  "Listo  (/)"
+                },
+    "stSkipped":  {
+                      "message":  "Mismo idioma () — omitido"
+                  },
+    "stSpeaking":  {
+                       "message":  "Doblando  (/)"
+                   },
+    "stTranslating":  {
+                          "message":  "Traduciendo a ..."
+                      },
+    "stWaiting":  {
+                      "message":  "Waiting to start ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: Click video to allow speech audio"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: Could not load captions"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): Forced on for this video"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: This video has no captions"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): Desactivado"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): Activado ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): Listo ( líneas)"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): Mismo idioma (omitido)"
+                     },
+    "btnDonate":  {
+                      "message":  "Invítame un café"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: Traducir y leer selección"
+                         },
+    "btnEnableSite":  {
+                          "message":  "Activar Auto-Dub en este sitio"
+                      }
+}

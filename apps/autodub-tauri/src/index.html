@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Dub Translate</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="app-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+        </span>
+        <span class="app-name">Auto Dub</span>
+        <span id="badgeVoice" class="voice-status" title="Edge Neural TTS">
+          <span class="status-dot"></span>
+          <span class="badge-eq" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="badgeVoiceText">Neural</span>
+        </span>
+      </div>
+
+      <kbd id="pillHotkey" class="kbd-badge" title="Toggle hotkey">Alt+V</kbd>
+    </header>
+
+    <section id="nowCard" class="surface now-card">
+      <div class="now-top">
+        <div class="now-meta">
+          <div class="title-row">
+            <span id="liveDot" class="live-dot"></span>
+            <div id="videoTitle" class="video-title">Waiting for YouTube video</div>
+          </div>
+          <div id="phaseText" class="phase-text">Open YouTube in Edge or Chrome</div>
+        </div>
+
+        <label id="lblSwitchAuto" class="switch" title="Toggle Auto Dub">
+          <input id="chkAutoDetect" type="checkbox" checked />
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
+      <div class="now-bottom">
+        <div class="meta-inline">
+          <span id="pillBrowser" class="meta-item">Waiting browser</span>
+          <span class="meta-sep">·</span>
+          <span id="pillState" class="meta-item">00:00</span>
+          <span class="meta-sep">·</span>
+          <span id="pillProgress" class="meta-item">0/0</span>
+        </div>
+
+        <div class="action-group">
+          <label id="lblVoiceToggle" class="seg-btn" title="Toggle dubbed voice (disable for subtitles only)">
+            <input id="chkVoiceEnabled" type="checkbox" checked />
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            </svg>
+            <span id="txtVoiceBtn">Voice</span>
+            <kbd id="kbdVoiceBtn" class="btn-kbd">Alt+M</kbd>
+          </label>
+
+          <label id="lblSubToggle" class="seg-btn" title="Show / Hide floating subtitle overlay">
+            <input id="chkShowOverlay" type="checkbox" checked />
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+              <line x1="6" y1="13" x2="11" y2="13"></line>
+              <line x1="13" y1="13" x2="18" y2="13"></line>
+              <line x1="6" y1="16" x2="14" y2="16"></line>
+            </svg>
+            <span id="txtSubBtn">Sub</span>
+            <kbd id="kbdSubBtn" class="btn-kbd">Alt+S</kbd>
+          </label>
+
+          <button id="btnStopVoice" class="seg-btn" type="button" title="Stop current utterance">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="4" y="4" width="16" height="16" rx="2.5"></rect>
+            </svg>
+            <span id="txtStopBtn">Stop</span>
+          </button>
+        </div>
+      </div>
+      <div id="calibBar" class="calib-bar"><div id="calibBarFill" class="calib-bar-fill"></div></div>
+    </section>
+
+    <section class="surface controls-card">
+      <div class="controls-row selects-row">
+        <label class="control">
+          <span id="lblTargetLang" class="control-label">Dub Lang</span>
+          <div class="select-wrap">
+            <select id="targetLangSelect"></select>
+          </div>
+        </label>
+
+        <label class="control">
+          <span id="lblVoicePref" class="control-label">Voice</span>
+          <div class="select-wrap">
+            <select id="voicePrefSelect">
+              <option value="auto">Auto (18s eval)</option>
+              <option value="female">Edge Neural · Female</option>
+              <option value="male">Edge Neural · Male</option>
+              <option value="google_tts">Google TTS</option>
+              <option value="os_tts">Offline · Piper AI</option>
+            </select>
+          </div>
+        </label>
+      </div>
+
+      <div class="controls-row hotkeys-row">
+        <label class="control">
+          <span id="lblHotkey" class="control-label">Dub Key</span>
+          <div class="select-wrap">
+            <select id="hotkeySelect"></select>
+          </div>
+        </label>
+
+        <label class="control">
+          <span id="lblHotkeyVoice" class="control-label">Voice Key</span>
+          <div class="select-wrap">
+            <select id="hotkeyVoiceSelect"></select>
+          </div>
+        </label>
+
+        <label class="control">
+          <span id="lblHotkeySub" class="control-label">Sub Key</span>
+          <div class="select-wrap">
+            <select id="hotkeySubSelect"></select>
+          </div>
+        </label>
+
+        <label class="control">
+          <span id="lblHotkeyOpacity" class="control-label">Sub BG +/-</span>
+          <div class="select-wrap">
+            <select id="hotkeyOpacitySelect"></select>
+          </div>
+        </label>
+      </div>
+
+      <div class="hairline"></div>
+
+      <div class="controls-row sliders-row">
+        <label class="control">
+          <span class="control-top">
+            <span id="lblSpeechRate" class="control-label">Speed</span>
+            <span id="rateVal" class="control-val">1.20x</span>
+          </span>
+          <input id="rateSlider" class="clean-range" type="range" min="0.8" max="1.6" step="0.05" value="1.2" />
+        </label>
+
+        <label class="control">
+          <span class="control-top">
+            <span id="lblDuckVol" class="control-label">Orig Vol</span>
+            <span id="duckVal" class="control-val">20%</span>
+          </span>
+          <input id="duckSlider" class="clean-range" type="range" min="5" max="100" step="5" value="20" />
+        </label>
+
+        <label class="control">
+          <span class="control-top">
+            <span id="lblOpacity" class="control-label">Sub BG</span>
+            <span id="opacityVal" class="control-val">78%</span>
+          </span>
+          <input id="opacitySlider" class="clean-range" type="range" min="0" max="100" step="5" value="78" />
+        </label>
+      </div>
+      <div id="calibBar" class="calib-bar"><div id="calibBarFill" class="calib-bar-fill"></div></div>
+    </section>
+
+    <footer class="footer">
+      <button id="btnDonate" class="donate-link" type="button" title="Donate via PayPal (admin@d3s.one)">PayPal · admin@d3s.one</button>
+      <div class="footer-right">
+        <button id="btnUpdate" class="update-pill" type="button" title="Check for updates">v0.1.0</button>
+        <select id="uiLangSelect" class="footer-lang" aria-label="App UI language" title="Interface language">
+          <option value="auto">Auto (OS)</option>
+          <option value="en">EN</option>
+          <option value="vi">VI</option>
+          <option value="ja">JA</option>
+          <option value="ko">KO</option>
+          <option value="zh-CN">中文</option>
+          <option value="fr">FR</option>
+          <option value="de">DE</option>
+          <option value="es">ES</option>
+        </select>
+      </div>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

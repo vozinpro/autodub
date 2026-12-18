@@ -1,0 +1,71 @@
+pub mod edge_neural_tts;
+pub mod hotkey;
+pub mod local_llm;
+pub mod loopback_vad;
+pub mod piper_tts;
+pub mod stt_onnx;
+pub mod tts_engine;
+#[cfg(target_os = "windows")]
+pub mod windows_monitor;
+
+use serde::{Deserialize, Serialize};
+
+/// Snapshot of browser / YouTube state detected automatically from the OS without extensions.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedBrowserMedia {
+    pub detected: bool,
+    pub browser_name: String,
+    pub window_title: String,
+    pub url: Option<String>,
+    pub video_id: Option<String>,
+    pub smtc_present: bool,
+    pub smtc_title: Option<String>,
+    pub is_playing: bool,
+    pub audio_active: bool,
+    pub audio_peak: f32,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub on_current_desktop: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopbackMonitorStatus {
+    pub running: bool,
+    pub rms_level: f32,
+    pub speech_active: bool,
+    pub captured_segments: u64,
+    pub stt_installed: bool,
+    pub note: String,
+}
+
+#[cfg(target_os = "windows")]
+pub use windows_monitor::{
+    detect_browser_media, detect_playback_fast, detect_system_locale,
+    restore_excluded_worker_volume, set_browser_ducking, set_excluded_worker_pid,
+};
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_browser_media() -> DetectedBrowserMedia {
+    DetectedBrowserMedia::default()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_playback_fast() -> DetectedBrowserMedia {
+    DetectedBrowserMedia::default()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_browser_ducking(_target_volume: f32) {}
+
+#[cfg(not(target_os = "windows"))]
+pub fn restore_excluded_worker_volume() {}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_system_locale() -> String {
+    "en-US".to_string()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_excluded_worker_pid(_pid: u32) {}

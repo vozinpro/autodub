@@ -1,0 +1,805 @@
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::{mpsc, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use windows::core::{Interface, BOOL, BSTR, GUID};
+use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSessionManager,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
+use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+use windows::Win32::Media::Audio::{
+    eConsole, eRender, IAudioSessionControl, IAudioSessionControl2, IAudioSessionManager2,
+    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationValuePattern, TreeScope_Descendants,
+    UIA_AutomationIdPropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_ValuePatternId,
+};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible,
+};
+
+use autodub_core::youtube::extract_video_id;
+
+use crate::DetectedBrowserMedia;
+
+const BROWSER_EXES: &[&str] = &["msedge.exe", "chrome.exe", "brave.exe", "opera.exe", "firefox.exe"];
+
+// Unique audio session grouping GUID so the headless Edge TTS worker never inherits or shares
+// Windows Volume Mixer level with the user's YouTube Edge browser sessions.
+const WORKER_AUDIO_GROUP_GUID: GUID = GUID::from_u128(0xa7d0_b31e_8f2c_4e9a_9b6d_1234_5678_90ab);
+
+static EXCLUDED_WORKER_ROOT_PID: AtomicU32 = AtomicU32::new(0);
+static LAST_YOUTUBE_HWND: AtomicIsize = AtomicIsize::new(0);
+
+enum MonitorCmd {
+    DetectFull(mpsc::SyncSender<DetectedBrowserMedia>),
+    DetectFast(mpsc::SyncSender<DetectedBrowserMedia>),
+    SetDucking(f32, mpsc::SyncSender<()>),
+    RestoreWorkerVolume(mpsc::SyncSender<()>),
+}
+
+struct PersistentComCaches {
+    uia: Option<IUIAutomation>,
+    smtc_mgr: Option<GlobalSystemMediaTransportControlsSessionManager>,
+    vdm: Option<IVirtualDesktopManager>,
+}
+
+impl PersistentComCaches {
+    fn new() -> Self {
+        Self {
+            uia: None,
+            smtc_mgr: None,
+            vdm: None,
+        }
+    }
+
+    fn uia(&mut self) -> Option<&IUIAutomation> {
+        if self.uia.is_none() {
+            self.uia = unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL) }.ok();
+        }
+        self.uia.as_ref()
+    }
+
+    fn is_hwnd_on_current_desktop(&mut self, hwnd: HWND) -> bool {
+        if hwnd.0.is_null() {
+            return true;
+        }
+        for attempt in 0..2 {
+            if self.vdm.is_none() {
+                self.vdm = unsafe {
+                    CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL)
+                }
+                .ok();
+            }
+            let Some(ref vdm) = self.vdm else {
+                return true;
+            };
+            match unsafe { vdm.IsWindowOnCurrentVirtualDesktop(hwnd) } {
+                Ok(b) => return b.as_bool(),
+                Err(_) => {
+                    self.vdm = None;
+                    if attempt == 1 {
+                        return true;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+fn monitor_tx() -> &'static mpsc::SyncSender<MonitorCmd> {
+    static TX: OnceLock<mpsc::SyncSender<MonitorCmd>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<MonitorCmd>(16);
+        let _ = std::thread::Builder::new()
+            .name("autodub-win-monitor".into())
+            .spawn(move || {
+                // Keep ONE persistent MTA COM apartment alive on this dedicated thread so cached
+                // UIA, SMTC SessionManager, and IVirtualDesktopManager objects are never orphaned.
+                let _com = ComGuard::enter();
+                let mut caches = PersistentComCaches::new();
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        MonitorCmd::DetectFull(reply) => {
+                            let _ = reply.send(detect_browser_media_inner(&mut caches));
+                        }
+                        MonitorCmd::DetectFast(reply) => {
+                            let _ = reply.send(detect_playback_fast_inner(&mut caches));
+                        }
+                        MonitorCmd::SetDucking(vol, reply) => {
+                            let windows = list_browser_windows();
+                            let pids: HashSet<u32> = windows.iter().map(|w| w.pid).collect();
+                            inspect_browser_audio_sessions(&pids, Some(vol));
+                            let _ = reply.send(());
+                        }
+                        MonitorCmd::RestoreWorkerVolume(reply) => {
+                            let empty = HashSet::new();
+                            inspect_browser_audio_sessions(&empty, None);
+                            let _ = reply.send(());
+                        }
+                    }
+                }
+                // Drop COM interfaces before _com calls CoUninitialize().
+                drop(caches);
+            });
+        tx
+    })
+}
+
+/// Registers the headless Edge TTS worker PID so its process tree is never ducked or misread as YouTube audio.
+pub fn set_excluded_worker_pid(pid: u32) {
+    EXCLUDED_WORKER_ROOT_PID.store(pid, Ordering::SeqCst);
+}
+
+fn excluded_process_tree() -> HashSet<u32> {
+    let root = EXCLUDED_WORKER_ROOT_PID.load(Ordering::SeqCst);
+    let mut tree = HashSet::new();
+    if root == 0 {
+        return tree;
+    }
+    tree.insert(root);
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return tree;
+        };
+        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                pairs.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+
+        // Expand child tree (typically 2-3 hops max for Chromium GPU/AudioService/Renderer)
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &(pid, ppid) in &pairs {
+                if tree.contains(&ppid) && tree.insert(pid) {
+                    changed = true;
+                }
+            }
+        }
+    }
+    tree
+}
+
+struct ComGuard {
+    should_uninit: bool,
+}
+
+impl ComGuard {
+    fn enter() -> Self {
+        let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        Self {
+            should_uninit: hr.is_ok(),
+        }
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.should_uninit {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+fn process_exe_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_FORMAT(0),
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = windows::Win32::Foundation::CloseHandle(handle);
+        if !ok || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        Path::new(&full)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_lowercase())
+    }
+}
+
+fn window_title_of(hwnd: HWND) -> String {
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let copied = GetWindowTextW(hwnd, &mut buf);
+        String::from_utf16_lossy(&buf[..copied.max(0) as usize])
+    }
+}
+
+#[derive(Clone)]
+struct BrowserWindow {
+    hwnd: HWND,
+    pid: u32,
+    exe: String,
+    title: String,
+    is_foreground: bool,
+}
+
+unsafe extern "system" fn enum_browser_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if !IsWindowVisible(hwnd).as_bool() {
+        return TRUE;
+    }
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if let Some(exe) = process_exe_name(pid) {
+        if BROWSER_EXES.contains(&exe.as_str()) {
+            let title = window_title_of(hwnd);
+            if !title.is_empty() {
+                let list = &mut *(lparam.0 as *mut Vec<BrowserWindow>);
+                list.push(BrowserWindow {
+                    hwnd,
+                    pid,
+                    exe,
+                    title,
+                    is_foreground: false,
+                });
+            }
+        }
+    }
+    TRUE
+}
+
+fn list_browser_windows() -> Vec<BrowserWindow> {
+    let fg = unsafe { GetForegroundWindow() };
+    let excluded = excluded_process_tree();
+    let mut windows: Vec<BrowserWindow> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_browser_cb),
+            LPARAM(&mut windows as *mut Vec<BrowserWindow> as isize),
+        );
+    }
+    windows.retain(|w| !excluded.contains(&w.pid));
+    for w in &mut windows {
+        w.is_foreground = w.hwnd == fg;
+    }
+    // Prefer windows mentioning YouTube or currently foregrounded
+    windows.sort_by_key(|w| {
+        let yt_score = if w.title.to_lowercase().contains("youtube") {
+            0
+        } else {
+            1
+        };
+        let fg_score = if w.is_foreground { 0 } else { 1 };
+        (yt_score, fg_score)
+    });
+    windows
+}
+
+fn read_url_from_browser_hwnd(uia: &IUIAutomation, hwnd: HWND) -> Option<String> {
+    unsafe {
+        let root = uia.ElementFromHandle(hwnd).ok()?;
+
+        // 1. Check RootWebArea Document (works for Edge/Chrome tabs AND YouTube PWA!)
+        let doc_cond = uia
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_DocumentControlTypeId.0),
+            )
+            .ok()?;
+        let root_web_cond = uia
+            .CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from("RootWebArea"))
+            .ok()?;
+        let and_cond: IUIAutomationCondition = uia.CreateAndCondition(&doc_cond, &root_web_cond).ok()?;
+        if let Ok(elem) = root.FindFirst(TreeScope_Descendants, &and_cond) {
+            if let Ok(vp) = elem.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+                if let Ok(val) = vp.CurrentValue() {
+                    let s = val.to_string();
+                    if s.contains("youtube.com") || s.contains("youtu.be") {
+                        return Some(s);
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback: Check Edit controls (address bar on Edge/Chrome/Firefox)
+        let edit_cond = uia
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_EditControlTypeId.0),
+            )
+            .ok()?;
+        if let Ok(edits) = root.FindAll(TreeScope_Descendants, &edit_cond) {
+            let count = edits.Length().unwrap_or(0).min(12);
+            for i in 0..count {
+                if let Ok(el) = edits.GetElement(i) {
+                    if let Ok(vp) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
+                        if let Ok(val) = vp.CurrentValue() {
+                            let s = val.to_string();
+                            if s.contains("youtube.com/") || s.contains("youtu.be/") {
+                                return Some(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+struct SmtcSnapshot {
+    app: String,
+    title: String,
+    is_playing: bool,
+    position_ms: u64,
+    duration_ms: u64,
+}
+
+fn now_filetime_100ns() -> i64 {
+    let unix_100ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| (d.as_nanos() / 100) as i64)
+        .unwrap_or(0);
+    unix_100ns + 116_444_736_000_000_000
+}
+
+/// Maximum continuous elapsed time extrapolated from SMTC `LastUpdatedTime` (12 hours).
+const MAX_SMTC_ELAPSED_100NS: i64 = 12 * 3600 * 10_000_000;
+
+fn compute_smtc_position_ms(
+    base_pos_100ns: i64,
+    end_100ns: i64,
+    last_updated: i64,
+    now_100ns: i64,
+    is_playing: bool,
+    playback_rate: f64,
+) -> (u64, u64) {
+    let mut adj_100ns = base_pos_100ns.max(0);
+    if is_playing && last_updated > 0 {
+        let rate = if playback_rate.is_finite() {
+            playback_rate.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
+        let raw_elapsed = (now_100ns - last_updated).clamp(0, MAX_SMTC_ELAPSED_100NS);
+        let scaled_elapsed = ((raw_elapsed as f64) * rate) as i64;
+        adj_100ns = adj_100ns.saturating_add(scaled_elapsed);
+    }
+    let mut position_ms = (adj_100ns / 10_000).max(0) as u64;
+    let duration_ms = if end_100ns > 0 {
+        let dur = (end_100ns / 10_000) as u64;
+        if dur > 0 {
+            position_ms = position_ms.min(dur);
+        }
+        dur
+    } else {
+        0
+    };
+    (position_ms, duration_ms)
+}
+
+fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSnapshot> {
+    let sessions = {
+        let mut got = None;
+        for _ in 0..2 {
+            if caches.smtc_mgr.is_none() {
+                if let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() {
+                    caches.smtc_mgr = op.join().ok();
+                }
+            }
+            if let Some(ref mgr) = caches.smtc_mgr {
+                if let Ok(s) = mgr.GetSessions() {
+                    got = Some(s);
+                    break;
+                }
+                caches.smtc_mgr = None;
+            }
+        }
+        got?
+    };
+    let count = sessions.Size().unwrap_or(0);
+    let mut best: Option<((u8, u8, u8), SmtcSnapshot)> = None;
+
+    for i in 0..count {
+        let Ok(session) = sessions.GetAt(i) else {
+            continue;
+        };
+        let app = session
+            .SourceAppUserModelId()
+            .map(|s| s.to_string().to_lowercase())
+            .unwrap_or_default();
+
+        let is_browser_or_yt = app.contains("edge")
+            || app.contains("chrome")
+            || app.contains("firefox")
+            || app.contains("brave")
+            || app.contains("opera")
+            || app.contains("youtube");
+        if !is_browser_or_yt {
+            continue;
+        }
+
+        let playback_info = session.GetPlaybackInfo().ok();
+        let is_playing = playback_info
+            .as_ref()
+            .and_then(|p| p.PlaybackStatus().ok())
+            .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+            .unwrap_or(false);
+        let playback_rate = playback_info
+            .as_ref()
+            .and_then(|p| p.PlaybackRate().ok())
+            .and_then(|r| r.Value().ok())
+            .unwrap_or(1.0);
+
+        let title = session
+            .TryGetMediaPropertiesAsync()
+            .ok()
+            .and_then(|op| op.join().ok())
+            .and_then(|props| props.Title().ok())
+            .map(|t| t.to_string())
+            .unwrap_or_default();
+
+        let (position_ms, duration_ms) = if let Ok(tl) = session.GetTimelineProperties() {
+            let base_pos_100ns = tl.Position().map(|t| t.Duration).unwrap_or(0);
+            let end_100ns = tl.EndTime().map(|t| t.Duration).unwrap_or(0);
+            let last_updated = tl.LastUpdatedTime().map(|d| d.UniversalTime).unwrap_or(0);
+            compute_smtc_position_ms(
+                base_pos_100ns,
+                end_100ns,
+                last_updated,
+                now_filetime_100ns(),
+                is_playing,
+                playback_rate,
+            )
+        } else {
+            (0, 0)
+        };
+
+        let score = (
+            u8::from(is_playing),
+            u8::from(app.contains("youtube")),
+            u8::from(!title.is_empty()),
+        );
+        let snap = SmtcSnapshot {
+            app,
+            title,
+            is_playing,
+            position_ms,
+            duration_ms,
+        };
+        if best.as_ref().is_none_or(|(b_score, _)| score > *b_score) {
+            best = Some((score, snap));
+        }
+    }
+    best.map(|(_, s)| s)
+}
+
+fn inspect_browser_audio_sessions(target_pids: &HashSet<u32>, set_volume: Option<f32>) -> (bool, f32) {
+    let mut active = false;
+    let mut max_peak = 0.0_f32;
+    let excluded = excluded_process_tree();
+
+    unsafe {
+        let Ok(enumerator): windows::core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return (false, 0.0);
+        };
+        let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
+            return (false, 0.0);
+        };
+        let Ok(mgr) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+            return (false, 0.0);
+        };
+        let Ok(session_enum) = mgr.GetSessionEnumerator() else {
+            return (false, 0.0);
+        };
+        let count = session_enum.GetCount().unwrap_or(0);
+
+        for i in 0..count {
+            let Ok(ctrl) = session_enum.GetSession(i) else {
+                continue;
+            };
+            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                continue;
+            };
+            let pid = ctrl2.GetProcessId().unwrap_or(0);
+            if excluded.contains(&pid) {
+                // Separate Windows Volume Mixer group from normal browser sessions and keep at 100%.
+                if let Ok(sc) = ctrl.cast::<IAudioSessionControl>() {
+                    let _ = sc.SetGroupingParam(&WORKER_AUDIO_GROUP_GUID, std::ptr::null());
+                }
+                if let Ok(simple_vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                    let _ = simple_vol.SetMasterVolume(1.0, std::ptr::null());
+                    let _ = simple_vol.SetMute(false, std::ptr::null());
+                }
+                continue;
+            }
+            let is_browser = target_pids.contains(&pid)
+                || process_exe_name(pid).is_some_and(|e| BROWSER_EXES.contains(&e.as_str()));
+            if !is_browser {
+                continue;
+            }
+
+            if let Some(vol) = set_volume {
+                if let Ok(simple_vol) = ctrl.cast::<ISimpleAudioVolume>() {
+                    let _ = simple_vol.SetMasterVolume(vol.clamp(0.05, 1.0), std::ptr::null());
+                }
+            }
+
+            if let Ok(meter) = ctrl.cast::<IAudioMeterInformation>() {
+                if let Ok(peak) = meter.GetPeakValue() {
+                    if peak > max_peak {
+                        max_peak = peak;
+                    }
+                    if peak > 0.0015 {
+                        active = true;
+                    }
+                }
+            }
+        }
+    }
+
+    (active, max_peak)
+}
+
+fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrowserMedia {
+    let mut windows = list_browser_windows();
+    let pids: HashSet<u32> = windows.iter().map(|w| w.pid).collect();
+    let (audio_active, audio_peak) = inspect_browser_audio_sessions(&pids, None);
+    let smtc = read_smtc_browser_session(caches);
+
+    if let Some(ref s) = smtc {
+        let smtc_title_lc = s.title.trim().to_lowercase();
+        let smtc_is_yt_app = s.app.contains("youtube");
+        windows.sort_by_key(|w| {
+            let wt = w.title.to_lowercase();
+            let smtc_match = if !smtc_title_lc.is_empty() && wt.contains(&smtc_title_lc) {
+                0
+            } else if smtc_is_yt_app && wt.contains("youtube") {
+                0
+            } else {
+                1
+            };
+            let fg_score = if w.is_foreground { 0 } else { 1 };
+            let yt_score = if wt.contains("youtube") { 0 } else { 1 };
+            (smtc_match, fg_score, yt_score)
+        });
+    }
+
+    let any_desktop = windows
+        .iter()
+        .any(|w| caches.is_hwnd_on_current_desktop(w.hwnd));
+
+    let mut out = DetectedBrowserMedia {
+        audio_active,
+        audio_peak,
+        on_current_desktop: any_desktop,
+        ..Default::default()
+    };
+
+    if let Some(ref s) = smtc {
+        out.detected = true;
+        out.smtc_present = true;
+        out.browser_name = s.app.clone();
+        out.smtc_title = Some(s.title.clone());
+        out.is_playing = s.is_playing;
+        out.position_ms = s.position_ms;
+        out.duration_ms = s.duration_ms;
+    }
+
+    // If SMTC is actively playing a non-YouTube title inside a matching browser window,
+    // don't accidentally fall through to a paused background YouTube tab.
+    let active_non_yt_smtc = smtc.as_ref().is_some_and(|s| {
+        s.is_playing
+            && !s.app.contains("youtube")
+            && !s.title.trim().is_empty()
+            && windows
+                .first()
+                .is_some_and(|w| {
+                    let wt = w.title.to_lowercase();
+                    wt.contains(&s.title.trim().to_lowercase()) && !wt.contains("youtube")
+                })
+    });
+
+    let mut matched_hwnd: Option<HWND> = None;
+    if !active_non_yt_smtc {
+        if let Some(uia) = caches.uia().cloned() {
+            for win in &windows {
+                if let Some(url) = read_url_from_browser_hwnd(&uia, win.hwnd) {
+                    let vid = extract_video_id(&url);
+                    out.detected = true;
+                    out.on_current_desktop = caches.is_hwnd_on_current_desktop(win.hwnd);
+                    matched_hwnd = Some(win.hwnd);
+                    if out.browser_name.is_empty() {
+                        out.browser_name = win.exe.clone();
+                    }
+                    out.window_title = win.title.clone();
+                    out.url = Some(url);
+                    out.video_id = vid;
+                    if out.video_id.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(h) = matched_hwnd {
+        LAST_YOUTUBE_HWND.store(h.0 as isize, Ordering::SeqCst);
+    } else if let Some(first_win) = windows.first() {
+        out.on_current_desktop = caches.is_hwnd_on_current_desktop(first_win.hwnd);
+        LAST_YOUTUBE_HWND.store(first_win.hwnd.0 as isize, Ordering::SeqCst);
+        if out.window_title.is_empty() {
+            out.window_title = first_win.title.clone();
+        }
+        if out.browser_name.is_empty() {
+            out.browser_name = first_win.exe.clone();
+        }
+    } else {
+        LAST_YOUTUBE_HWND.store(0, Ordering::SeqCst);
+    }
+
+    let _ = std::mem::size_of::<BSTR>();
+    out
+}
+
+/// Automatically detects whether any Edge/Chrome/Firefox window on Windows is open/playing YouTube.
+pub fn detect_browser_media() -> DetectedBrowserMedia {
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if monitor_tx().try_send(MonitorCmd::DetectFull(reply_tx)).is_ok() {
+        if let Ok(res) = reply_rx.recv_timeout(std::time::Duration::from_millis(1200)) {
+            return res;
+        }
+    }
+    DetectedBrowserMedia::default()
+}
+
+fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrowserMedia {
+    let empty_pids = HashSet::new();
+    let (audio_active, audio_peak) = inspect_browser_audio_sessions(&empty_pids, None);
+    let smtc = read_smtc_browser_session(caches);
+
+    let last_hwnd = HWND(LAST_YOUTUBE_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void);
+    let mut out = DetectedBrowserMedia {
+        audio_active,
+        audio_peak,
+        on_current_desktop: caches.is_hwnd_on_current_desktop(last_hwnd),
+        ..Default::default()
+    };
+
+    if let Some(ref s) = smtc {
+        out.detected = true;
+        out.smtc_present = true;
+        out.browser_name = s.app.clone();
+        out.smtc_title = Some(s.title.clone());
+        out.is_playing = s.is_playing;
+        out.position_ms = s.position_ms;
+        out.duration_ms = s.duration_ms;
+    }
+
+    out
+}
+
+/// Fast (<2ms) SMTC + WASAPI playback check without running a UIAutomation tree walk.
+pub fn detect_playback_fast() -> DetectedBrowserMedia {
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if monitor_tx().try_send(MonitorCmd::DetectFast(reply_tx)).is_ok() {
+        if let Ok(res) = reply_rx.recv_timeout(std::time::Duration::from_millis(500)) {
+            return res;
+        }
+    }
+    DetectedBrowserMedia::default()
+}
+
+/// Smoothly sets volume on all active browser audio sessions (`0.05..=1.0`) for Per-App Audio Ducking.
+pub fn set_browser_ducking(target_volume: f32) {
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if monitor_tx()
+        .try_send(MonitorCmd::SetDucking(target_volume, reply_tx))
+        .is_ok()
+    {
+        let _ = reply_rx.recv_timeout(std::time::Duration::from_millis(350));
+    }
+}
+
+/// Isolates and pins the headless Edge TTS worker audio session at 100% (`1.0`).
+pub fn restore_excluded_worker_volume() {
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if monitor_tx()
+        .try_send(MonitorCmd::RestoreWorkerVolume(reply_tx))
+        .is_ok()
+    {
+        let _ = reply_rx.recv_timeout(std::time::Duration::from_millis(350));
+    }
+}
+
+/// Returns the Windows user interface / locale tag (e.g. `"en-US"`, `"vi-VN"`, `"ja-JP"`).
+pub fn detect_system_locale() -> String {
+    use windows::Win32::Globalization::GetUserDefaultLocaleName;
+
+    let mut buf = [0u16; 85];
+    let len = unsafe { GetUserDefaultLocaleName(&mut buf) };
+    if len > 1 {
+        let s = String::from_utf16_lossy(&buf[..(len as usize - 1)]);
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    "en-US".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excluded_worker_tree_contains_root_when_set() {
+        let prev = EXCLUDED_WORKER_ROOT_PID.load(Ordering::SeqCst);
+        let me = std::process::id();
+        set_excluded_worker_pid(me);
+        let tree = excluded_process_tree();
+        assert!(tree.contains(&me));
+        set_excluded_worker_pid(prev);
+    }
+
+    #[test]
+    fn smtc_position_advances_past_ten_minutes_uninterrupted() {
+        let base_ts = 1_700_000_000_000_i64;
+        // 30 minutes of continuous playback without SMTC re-emitting LastUpdatedTime
+        let thirty_min = 1800_i64 * 10_000_000;
+        let one_hour = 3600_i64 * 10_000_000;
+        let (pos, dur) =
+            compute_smtc_position_ms(0, one_hour, base_ts, base_ts + thirty_min, true, 1.0);
+        assert_eq!(pos, 1_800_000);
+        assert_eq!(dur, 3_600_000);
+
+        // 1.5x playback speed over 20 minutes -> 30 minutes
+        let twenty_min = 1200_i64 * 10_000_000;
+        let (pos_fast, _) =
+            compute_smtc_position_ms(0, one_hour, base_ts, base_ts + twenty_min, true, 1.5);
+        assert_eq!(pos_fast, 1_800_000);
+
+        // Caps at video duration
+        let two_hours = 7200_i64 * 10_000_000;
+        let (pos_cap, _) =
+            compute_smtc_position_ms(0, one_hour, base_ts, base_ts + two_hours, true, 1.0);
+        assert_eq!(pos_cap, 3_600_000);
+    }
+}

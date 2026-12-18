@@ -1,0 +1,23 @@
+[package]
+name = "autodub-tauri"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Auto Dub Translate cross-platform Tauri v2 desktop and mobile app"
+
+[lib]
+name = "autodub_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+autodub-core = { path = "../../../crates/autodub-core" }
+autodub-native = { path = "../../../crates/autodub-native" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "default-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tauri = { version = "2", features = ["tray-icon"] }
+tokio = { version = "1", features = ["sync", "time", "macros"] }

@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "Tự động (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "Mặc định"
+                 },
+    "btnTest":  {
+                    "message":  "Nghe thử"
+                },
+    "btnTestShort":  {
+                         "message":  "Thử"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: Đang bật (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: Nhấn để bật âm thanh đọc"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: Không tải được phụ đề"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: Đang tải phụ đề..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: Video không có phụ đề"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: Tắt (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: Video cùng ngôn ngữ — tự động bỏ qua (nhấn để bật ép)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: Đang thuyết minh"
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: Đang dịch..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "Tự động bỏ qua video cùng ngôn ngữ"
+                    },
+    "chkAutoSync":  {
+                        "message":  "Tự động bắt kịp thời lượng câu nói"
+                    },
+    "chkShowSub":  {
+                       "message":  "Hiện dòng phụ đề dịch trên player"
+                   },
+    "extDesc":  {
+                    "message":  "Tự động dịch và thuyết minh video YouTube với giọng đọc tự nhiên theo ngôn ngữ của bạn, tùy chọn giọng linh hoạt."
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "Edge có 0 giọng  -\u003e Tự động dùng Google TTS MP3."
+                    },
+    "hintVoices":  {
+                       "message":  "Edge đã sẵn sàng  giọng ."
+                   },
+    "lblDuck":  {
+                    "message":  "Âm lượng video gốc khi thuyết minh"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "Giọng Edge (khi dùng Edge Neural)"
+                     },
+    "lblEndpoint":  {
+                        "message":  "Endpoint API (OpenAI / Ollama)"
+                    },
+    "lblModel":  {
+                     "message":  "Tên Model"
+                 },
+    "lblRate":  {
+                    "message":  "Tốc độ đọc"
+                },
+    "lblTargetLang":  {
+                          "message":  "Ngôn ngữ thuyết minh (Đích)"
+                      },
+    "lblTranslator":  {
+                          "message":  "Bộ dịch câu thoại"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "Bộ phát giọng nói"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "Đang đọc thử: "
+                        },
+    "msgTestErr":  {
+                       "message":  "Lỗi đọc thử: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "Đang tải giọng đọc thử ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "Đọc thử OK ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "Đang phát thử ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "Tự động theo Edge ()"
+                    },
+    "optTrFree":  {
+                      "message":  "Dịch Cloud Miễn phí (0% NPU/GPU)"
+                  },
+    "optTrLocal":  {
+                       "message":  "Local NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "Tự động (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "Chỉ Edge Neural (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (Ổn định mọi máy)"
+                     },
+    "shortcutHint":  {
+                         "message":  "Phím tắt:"
+                     },
+    "stBlocked":  {
+                      "message":  "Nhấn vào video để cấp quyền đọc"
+                  },
+    "stepCache":  {
+                      "message":  "đọc cache player"
+                  },
+    "stepDetectLang":  {
+                           "message":  "kiểm tra ngôn ngữ"
+                       },
+    "stepFetchSub":  {
+                         "message":  "tải phụ đề"
+                     },
+    "stepInit":  {
+                     "message":  "khởi tạo"
+                 },
+    "stepTokenCc":  {
+                        "message":  "lấy token CC"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "chờ quảng cáo"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "đọc trang watch"
+                      },
+    "stError":  {
+                    "message":  "Không tải được phụ đề video"
+                },
+    "stLoading":  {
+                      "message":  "Đang tải phụ đề..."
+                  },
+    "stNoCap":  {
+                    "message":  "Video này không có phụ đề"
+                },
+    "stNoVid":  {
+                    "message":  "Chưa mở trang video ()"
+                },
+    "stOff":  {
+                  "message":  "Đang tắt trên tab này"
+              },
+    "stOpenYt":  {
+                     "message":  "Mở video YouTube để thuyết minh"
+                 },
+    "stReady":  {
+                    "message":  "Sẵn sàng  (/ câu)"
+                },
+    "stSkipped":  {
+                      "message":  "Video cùng ngôn ngữ () — tự động bỏ qua"
+                  },
+    "stSpeaking":  {
+                       "message":  "Đang thuyết minh  (/ câu)"
+                   },
+    "stTranslating":  {
+                          "message":  "Đang dịch sang ..."
+                      },
+    "stWaiting":  {
+                      "message":  "Đang chờ kích hoạt ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: Nhấn vào video để bật âm thanh đọc"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: Không tải được phụ đề"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): Ép bật cho video này"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: Video này không có phụ đề"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): Tắt"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): Bật ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): Sẵn sàng ( câu)"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): Video cùng ngôn ngữ (tự bỏ qua)"
+                     },
+    "btnDonate":  {
+                      "message":  "Mời cà phê"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: Dịch \u0026 Đọc đoạn đã chọn"
+                         },
+    "btnEnableSite":  {
+                          "message":  "Bật Auto-Dub trên trang web này"
+                      }
+}

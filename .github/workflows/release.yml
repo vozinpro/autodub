@@ -1,0 +1,159 @@
+name: Release Multi-Platform Auto Dub Translate
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.1)'
+        required: false
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  test-workspace:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  build-windows:
+    needs: test-workspace
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-pc-windows-msvc
+            asset_name: AutoDubTranslate-win-x64.exe
+          - arch: aarch64
+            target: aarch64-pc-windows-msvc
+            asset_name: AutoDubTranslate-win-arm64.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Tauri release binary
+        shell: pwsh
+        env:
+          AUTODUB_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
+        run: |
+          cargo build --release -p autodub-tauri --target ${{ matrix.target }} --features tauri/custom-protocol
+          New-Item -ItemType Directory -Force -Path upload | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/autodub-tauri.exe" "upload/${{ matrix.asset_name }}" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-${{ matrix.arch }}
+          path: upload/${{ matrix.asset_name }}
+
+  build-ffi-macos:
+    needs: test-workspace
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build universal macOS FFI library
+        run: |
+          cargo build --release -p autodub-ffi --target aarch64-apple-darwin
+          cargo build --release -p autodub-ffi --target x86_64-apple-darwin
+          mkdir -p upload
+          lipo -create \
+            target/aarch64-apple-darwin/release/libautodub_ffi.dylib \
+            target/x86_64-apple-darwin/release/libautodub_ffi.dylib \
+            -output upload/libautodub_ffi-macos-universal.dylib
+          cp crates/autodub-ffi/include/autodub_ffi.h upload/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffi-macos
+          path: upload/*
+
+  build-ffi-android:
+    needs: test-workspace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: android-actions/setup-android@v3
+      - name: Install NDK & cargo-ndk
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          cargo install cargo-ndk --locked
+      - name: Build Android JNI .so libraries
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        run: |
+          mkdir -p upload/jniLibs
+          cargo ndk -t arm64-v8a -t armeabi-v7a -o upload/jniLibs build -p autodub-ffi --release
+          cp crates/autodub-ffi/include/autodub_ffi.h upload/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffi-android
+          path: upload/*
+
+  publish-release:
+    needs: [build-windows, build-ffi-macos, build-ffi-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate latest.json update manifest
+        id: manifest
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v\d+') { $tag = "${{ github.event.inputs.tag }}" }
+          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "v0.1.0" }
+          $ver = $tag.TrimStart('v')
+          $baseUrl = "https://github.com/${{ github.repository }}/releases/download/$tag"
+
+          $x64Hash = (Get-FileHash "release-assets/AutoDubTranslate-win-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $armHash = (Get-FileHash "release-assets/AutoDubTranslate-win-arm64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+
+          $manifest = @{
+            version = $ver
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            notes = "Auto Dub Translate $tag"
+            assets = @{
+              "windows-x86_64" = @{
+                url = "$baseUrl/AutoDubTranslate-win-x64.exe"
+                sha256 = $x64Hash
+              }
+              "windows-aarch64" = @{
+                url = "$baseUrl/AutoDubTranslate-win-arm64.exe"
+                sha256 = $armHash
+              }
+            }
+          } | ConvertTo-Json -Depth 5
+          $manifest | Out-File -FilePath "release-assets/latest.json" -Encoding utf8
+          if (Test-Path "release-assets/jniLibs") {
+            Compress-Archive -Path "release-assets/jniLibs/*" -DestinationPath "release-assets/autodub-ffi-android-jniLibs.zip" -Force
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.manifest.outputs.tag }}
+          files: |
+            release-assets/AutoDubTranslate-win-x64.exe
+            release-assets/AutoDubTranslate-win-arm64.exe
+            release-assets/libautodub_ffi-macos-universal.dylib
+            release-assets/autodub-ffi-android-jniLibs.zip
+            release-assets/autodub_ffi.h
+            release-assets/latest.json

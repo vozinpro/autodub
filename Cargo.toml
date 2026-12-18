@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/autodub-core",
+    "crates/autodub-ffi",
+    "crates/autodub-native",
+    "apps/autodub-tauri/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"

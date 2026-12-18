@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "自動 (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "リセット"
+                 },
+    "btnTest":  {
+                    "message":  "試聴"
+                },
+    "btnTestShort":  {
+                         "message":  "確認"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: オン (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: クリックして音声を有効化"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: 字幕の取得に失敗"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: 字幕読み込み中..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: 字幕なし"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: オフ (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: 同じ言語を自動スキップ (クリックで強制オン)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: 吹き替え中"
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: 翻訳中..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "同じ言語の動画を自動スキップ"
+                    },
+    "chkAutoSync":  {
+                        "message":  "会話の長さに合わせて速度を自動調整"
+                    },
+    "chkShowSub":  {
+                       "message":  "プレーヤーに翻訳字幕を表示"
+                   },
+    "extDesc":  {
+                    "message":  "YouTube動画をあなたの言語に合わせた自然なナレーションと選べる音声で自動翻訳・吹き替えします。"
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "Edge  音声がないため Google TTS MP3 を使用します。"
+                    },
+    "hintVoices":  {
+                       "message":  "Edge  の音声が  件利用可能です。"
+                   },
+    "lblDuck":  {
+                    "message":  "吹き替え中の元動画の音量"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "Edge 音声 (Edge Neural 使用時)"
+                     },
+    "lblEndpoint":  {
+                        "message":  "API エンドポイント"
+                    },
+    "lblModel":  {
+                     "message":  "モデル名"
+                 },
+    "lblRate":  {
+                    "message":  "読み上げ速度"
+                },
+    "lblTargetLang":  {
+                          "message":  "吹き替え言語 (ターゲット)"
+                      },
+    "lblTranslator":  {
+                          "message":  "翻訳エンジン"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "音声エンジン"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "音声テスト中: "
+                        },
+    "msgTestErr":  {
+                       "message":  "テストエラー: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "テスト音声を読み込み中 ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "テスト再生 OK ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "テスト再生中 ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "自動 (Edge: )"
+                    },
+    "optTrFree":  {
+                      "message":  "無料クラウド翻訳 (GPU/NPU 0%)"
+                  },
+    "optTrLocal":  {
+                       "message":  "ローカル NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "自動 (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "Edge Neural のみ (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (汎用バックアップ)"
+                     },
+    "shortcutHint":  {
+                         "message":  "ショートカット:"
+                     },
+    "stBlocked":  {
+                      "message":  "音声を許可するには動画をクリックしてください"
+                  },
+    "stepCache":  {
+                      "message":  "キャッシュ読込中"
+                  },
+    "stepDetectLang":  {
+                           "message":  "言語確認中"
+                       },
+    "stepFetchSub":  {
+                         "message":  "字幕取得中"
+                     },
+    "stepInit":  {
+                     "message":  "初期化中"
+                 },
+    "stepTokenCc":  {
+                        "message":  "字幕トークン取得中"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "広告待機中"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "ページ読込中"
+                      },
+    "stError":  {
+                    "message":  "字幕を読み込めませんでした"
+                },
+    "stLoading":  {
+                      "message":  "字幕を読み込み中..."
+                  },
+    "stNoCap":  {
+                    "message":  "この動画には字幕がありません"
+                },
+    "stNoVid":  {
+                    "message":  "動画ページを開いてください ()"
+                },
+    "stOff":  {
+                  "message":  "このタブではオフ"
+              },
+    "stOpenYt":  {
+                     "message":  "YouTube動画を開くと吹き替えが始まります"
+                 },
+    "stReady":  {
+                    "message":  "準備完了  (/ 文)"
+                },
+    "stSkipped":  {
+                      "message":  "同じ言語 () — 自動スキップ"
+                  },
+    "stSpeaking":  {
+                       "message":  "吹き替え中  (/ 文)"
+                   },
+    "stTranslating":  {
+                          "message":  " に翻訳中..."
+                      },
+    "stWaiting":  {
+                      "message":  "待機中 ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: 動画をクリックして音声を許可してください"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: 字幕を読み込めませんでした"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): この動画で強制オン"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: 字幕がない動画です"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): オフ"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): オン ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): 準備完了 ()"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): 同じ言語のためスキップ"
+                     },
+    "btnDonate":  {
+                      "message":  "コーヒーを贈る"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: 選択テキストを翻訳して読み上げ"
+                         },
+    "btnEnableSite":  {
+                          "message":  "このサイトで Auto-Dub を有効化"
+                      }
+}

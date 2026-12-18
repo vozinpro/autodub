@@ -1,0 +1,212 @@
+{
+    "autoGoogleOpt":  {
+                          "message":  "Auto (Google TTS )"
+                      },
+    "btnReset":  {
+                     "message":  "Reset"
+                 },
+    "btnTest":  {
+                    "message":  "Uji"
+                },
+    "btnTestShort":  {
+                         "message":  "Cek"
+                     },
+    "btnTooltipActive":  {
+                             "message":  "Auto-Dub: Active (Alt+V)"
+                         },
+    "btnTooltipBlocked":  {
+                              "message":  "Auto-Dub: Click to enable audio"
+                          },
+    "btnTooltipError":  {
+                            "message":  "Auto-Dub: Failed to load captions"
+                        },
+    "btnTooltipLoading":  {
+                              "message":  "Auto-Dub: Loading captions..."
+                          },
+    "btnTooltipNoCap":  {
+                            "message":  "Auto-Dub: No captions"
+                        },
+    "btnTooltipOff":  {
+                          "message":  "Auto-Dub: Off (Alt+V)"
+                      },
+    "btnTooltipSkipped":  {
+                              "message":  "Auto-Dub: Same language - auto-skipped (click to force)"
+                          },
+    "btnTooltipSpeaking":  {
+                               "message":  "Auto-Dub: Dubbing..."
+                           },
+    "btnTooltipTranslating":  {
+                                  "message":  "Auto-Dub: Translating..."
+                              },
+    "chkAutoSkip":  {
+                        "message":  "Lewati video dalam bahasa saya"
+                    },
+    "chkAutoSync":  {
+                        "message":  "Sesuaikan kecepatan otomatis"
+                    },
+    "chkShowSub":  {
+                       "message":  "Tampilkan takarir terjemahan"
+                   },
+    "extDesc":  {
+                    "message":  "Terjemahkan dan sulih suara video YouTube otomatis dengan narasi alami dalam bahasa serta suara pilihan Anda."
+                },
+    "extName":  {
+                    "message":  "Auto Dub Translate"
+                },
+    "hintNoVoice":  {
+                        "message":  "0 Edge voices for  -\u003e Using Google TTS MP3."
+                    },
+    "hintVoices":  {
+                       "message":  "Edge has  voice(s) ready for ."
+                   },
+    "lblDuck":  {
+                    "message":  "Volume video asli saat dubbing"
+                },
+    "lblEdgeVoice":  {
+                         "message":  "Suara Edge"
+                     },
+    "lblEndpoint":  {
+                        "message":  "API Endpoint (OpenAI / Ollama)"
+                    },
+    "lblModel":  {
+                     "message":  "Model Name"
+                 },
+    "lblRate":  {
+                    "message":  "Kecepatan Bicara"
+                },
+    "lblTargetLang":  {
+                          "message":  "Bahasa Sulih Suara (Target)"
+                      },
+    "lblTranslator":  {
+                          "message":  "Mesin Terjemahan"
+                      },
+    "lblTtsEngine":  {
+                         "message":  "Mesin Suara"
+                     },
+    "msgSpeakingEdge":  {
+                            "message":  "Testing voice: "
+                        },
+    "msgTestErr":  {
+                       "message":  "Test failed: "
+                   },
+    "msgTestLoading":  {
+                           "message":  "Loading test audio ()..."
+                       },
+    "msgTestOk":  {
+                      "message":  "Test audio OK ()"
+                  },
+    "msgTestPlaying":  {
+                           "message":  "Playing test audio ()..."
+                       },
+    "optAutoEdge":  {
+                        "message":  "Otomatis (Edge: )"
+                    },
+    "optTrFree":  {
+                      "message":  "Free Cloud Translate (0% GPU/NPU)"
+                  },
+    "optTrLocal":  {
+                       "message":  "Local NPU / Ollama (localhost)"
+                   },
+    "optTtsAuto":  {
+                       "message":  "Auto (Edge Neural -\u003e Google TTS MP3)"
+                   },
+    "optTtsEdge":  {
+                       "message":  "Edge Neural only (Web Speech API)"
+                   },
+    "optTtsGoogle":  {
+                         "message":  "Google TTS MP3 (Universal fallback)"
+                     },
+    "shortcutHint":  {
+                         "message":  "Pintasan:"
+                     },
+    "stBlocked":  {
+                      "message":  "Klik video untuk mengizinkan audio"
+                  },
+    "stepCache":  {
+                      "message":  "baca cache"
+                  },
+    "stepDetectLang":  {
+                           "message":  "periksa bahasa"
+                       },
+    "stepFetchSub":  {
+                         "message":  "ambil takarir"
+                     },
+    "stepInit":  {
+                     "message":  "inisialisasi"
+                 },
+    "stepTokenCc":  {
+                        "message":  "aktifkan takarir"
+                    },
+    "stepWaitingAd":  {
+                          "message":  "menunggu iklan"
+                      },
+    "stepWatchHtml":  {
+                          "message":  "baca halaman"
+                      },
+    "stError":  {
+                    "message":  "Could not load captions"
+                },
+    "stLoading":  {
+                      "message":  "Memuat takarir..."
+                  },
+    "stNoCap":  {
+                    "message":  "Tidak ada takarir"
+                },
+    "stNoVid":  {
+                    "message":  "Open a video page ()"
+                },
+    "stOff":  {
+                  "message":  "Dijeda di tab ini"
+              },
+    "stOpenYt":  {
+                     "message":  "Buka video YouTube untuk memulai"
+                 },
+    "stReady":  {
+                    "message":  "Siap  (/)"
+                },
+    "stSkipped":  {
+                      "message":  "Bahasa sama () — dilewati"
+                  },
+    "stSpeaking":  {
+                       "message":  "Menyulih suara  (/)"
+                   },
+    "stTranslating":  {
+                          "message":  "Menerjemahkan ke ..."
+                      },
+    "stWaiting":  {
+                      "message":  "Waiting to start ()"
+                  },
+    "toastBlocked":  {
+                         "message":  "Auto-Dub: Click video to allow speech audio"
+                     },
+    "toastCapErr":  {
+                        "message":  "Auto-Dub: Could not load captions"
+                    },
+    "toastForce":  {
+                       "message":  "Auto-Dub (): Forced on for this video"
+                   },
+    "toastNoCap":  {
+                       "message":  "Auto-Dub: This video has no captions"
+                   },
+    "toastOff":  {
+                     "message":  "Auto-Dub (): Nonaktif"
+                 },
+    "toastOn":  {
+                    "message":  "Auto-Dub (): Aktif ()"
+                },
+    "toastReady":  {
+                       "message":  "Auto-Dub (): Siap ( baris)"
+                   },
+    "toastSkipped":  {
+                         "message":  "Auto-Dub (): Bahasa sama (dilewati)"
+                     },
+    "btnDonate":  {
+                      "message":  "Traktir kopi"
+                  },
+    "ctxReadSelection":  {
+                             "message":  "Auto Dub Translate: Terjemahkan \u0026 Baca Pilihan"
+                         },
+    "btnEnableSite":  {
+                          "message":  "Aktifkan Auto-Dub di situs ini"
+                      }
+}

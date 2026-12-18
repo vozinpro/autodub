@@ -1,0 +1,24 @@
+[package]
+name = "autodub-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared cross-platform core for Auto Dub Translate (caption parsing, merging, language detection, translation, YouTube Innertube, scheduler, and pluggable IDC cloud hooks)"
+
+[features]
+default = ["network"]
+network = ["dep:reqwest"]
+idc_premium = []
+
+[dependencies]
+async-trait = "0.1"
+quick-xml = "0.37"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "default-tls", "cookies"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+urlencoding = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

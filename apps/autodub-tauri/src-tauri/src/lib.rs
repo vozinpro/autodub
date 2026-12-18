@@ -637,9 +637,16 @@ fn should_show_overlay(rt: &DaemonRuntime) -> bool {
     false
 }
 
-fn compute_overlay_placement(rect: &VideoViewportRect, ov_height: i32) -> (i32, i32, i32, i32) {
-    let height = ov_height.clamp(120, 220);
-    let vid_w = (rect.right - rect.left).max(320);
+fn compute_overlay_placement(
+    rect: &VideoViewportRect,
+    ov_height: i32,
+    scale_factor: f64,
+) -> (i32, i32, i32, i32) {
+    let scale = scale_factor.clamp(1.0, 3.0);
+    let s = |logical: f64| -> i32 { (logical * scale).round() as i32 };
+
+    let height = ov_height.clamp(s(96.0), s(220.0));
+    let vid_w = (rect.right - rect.left).max(240);
 
     if rect.is_fullscreen {
         let (ml, mt, mr, mb) = (
@@ -648,30 +655,47 @@ fn compute_overlay_placement(rect: &VideoViewportRect, ov_height: i32) -> (i32, 
             rect.monitor_right,
             rect.monitor_bottom,
         );
-        let max_w = ((mr - ml) - 48).max(360);
-        let width = 860.min(max_w);
+        let pad_x = s(24.0);
+        let edge = s(10.0);
+        let max_w = ((mr - ml) - pad_x).min(vid_w - s(16.0)).max(s(280.0));
+        let width = (vid_w - pad_x).clamp(s(320.0).min(max_w), s(700.0)).min(max_w);
         let center_x = rect.left + vid_w / 2;
-        let x = (center_x - width / 2).clamp(ml + 12, (mr - width - 12).max(ml + 12));
-        let y = (rect.bottom.min(mb) - height - 68).clamp(mt + 12, (mb - height - 16).max(mt + 12));
+        let x = (center_x - width / 2).clamp(ml + edge, (mr - width - edge).max(ml + edge));
+        let fs_bar_margin = s(54.0);
+        let y = (rect.bottom.min(mb) - height - fs_bar_margin)
+            .clamp(mt + edge, (mb - height - s(12.0)).max(mt + edge));
         return (x, y, width, height);
     }
 
     let (wl, wt, wr, wb) = (rect.work_left, rect.work_top, rect.work_right, rect.work_bottom);
-    let max_w = ((wr - wl) - 24).max(360);
-    let width = (vid_w - 24).clamp(440, 840).min(max_w);
-    let center_x = rect.left + vid_w / 2;
-    let x = (center_x - width / 2).clamp(wl + 12, (wr - width - 12).max(wl + 12));
+    let edge = s(8.0);
+    let vis_left = rect.left.max(wl);
+    let vis_right = rect.right.min(wr);
+    let vis_top = rect.top.max(wt);
+    let vis_bottom = rect.bottom.min(wb);
+    let vis_w = (vis_right - vis_left).max(1);
+    let vis_h = (vis_bottom - vis_top).max(1);
 
-    let y = if rect.from_player {
-        if rect.bottom < wt + 80 || rect.top > wb - 80 {
-            (wb - height - 24).max(wt + 12)
-        } else if rect.bottom + 6 + height <= wb {
-            rect.bottom + 6
-        } else {
-            (rect.bottom.min(wb) - height - 56).max(wt + 12)
-        }
+    let work_max_w = ((wr - wl) - edge * 2).max(s(240.0));
+    let avail_w = (vis_w - edge * 2).max(s(220.0).min(vis_w));
+    let target_w = s(680.0);
+    let width = avail_w.min(target_w).min(work_max_w);
+
+    let ideal_x = rect.left + vid_w / 2 - width / 2;
+    let min_x = (vis_left + edge).min((wr - width - edge).max(wl + edge));
+    let max_x = (vis_right - width - edge).max(min_x);
+    let x = ideal_x
+        .clamp(min_x, max_x)
+        .clamp(wl + edge, (wr - width - edge).max(wl + edge));
+
+    let min_inside_h = s(180.0).max(height + s(24.0));
+    let y = if rect.bottom < wt + s(64.0) || rect.top > wb - s(64.0) || vis_h < min_inside_h {
+        (wb - height - s(20.0)).max(wt + edge)
     } else {
-        (rect.bottom.min(wb) - height - 60).max(wt + 12)
+        // Stay cleanly inside the bottom edge of the video, just above YouTube's control bar.
+        let bar_margin = if rect.from_player { s(44.0) } else { s(52.0) };
+        let max_y = (vis_bottom - height - edge).max(vis_top + edge);
+        (vis_bottom - height - bar_margin).clamp(vis_top + edge, max_y)
     };
     (x, y, width, height)
 }
@@ -682,7 +706,12 @@ fn sync_overlay_placement(app: &AppHandle, shared: &AppSharedState) {
     };
     let cur_size = overlay.outer_size().ok();
     let cur_pos = overlay.outer_position().ok();
-    let base_h = cur_size.map(|s| s.height as i32).unwrap_or(140).clamp(120, 220);
+    let scale = overlay.scale_factor().unwrap_or(1.0).clamp(1.0, 3.0);
+    let default_h = (140.0 * scale).round() as i32;
+    let base_h = cur_size
+        .map(|s| s.height as i32)
+        .unwrap_or(default_h)
+        .clamp((96.0 * scale).round() as i32, (220.0 * scale).round() as i32);
 
     let desired = {
         let Ok(mut rt) = shared.runtime.lock() else {
@@ -697,7 +726,7 @@ fn sync_overlay_placement(app: &AppHandle, shared: &AppSharedState) {
             rt.last_track_vid = active_vid;
             rt.manual_overlay_offset = None;
         }
-        let (ax, ay, tw, th) = compute_overlay_placement(&rect, base_h);
+        let (ax, ay, tw, th) = compute_overlay_placement(&rect, base_h, scale);
         let (tx, ty) = if let Some((dx, dy)) = rt.manual_overlay_offset {
             let (bl, bt, br, bb) = if rect.is_fullscreen {
                 (rect.monitor_left, rect.monitor_top, rect.monitor_right, rect.monitor_bottom)
@@ -2480,16 +2509,21 @@ pub fn run() {
                             if let Ok(mut rt) = shared_events.runtime.lock() {
                                 let recent_auto = rt
                                     .last_auto_move_at
-                                    .is_some_and(|t| t.elapsed() < Duration::from_millis(350));
+                                    .is_some_and(|t| t.elapsed() < Duration::from_millis(700));
                                 if recent_auto {
                                     // Ignore asynchronous WM_MOVE triggered by our own auto placement.
                                 } else if let Some((ax, ay, _, _)) = rt.last_auto_placement {
                                     if (pos.x - ax).abs() > 10 || (pos.y - ay).abs() > 10 {
+                                        let scale = window.scale_factor().unwrap_or(1.0).clamp(1.0, 3.0);
+                                        let cur_h = window
+                                            .outer_size()
+                                            .map(|s| s.height as i32)
+                                            .unwrap_or((140.0 * scale).round() as i32);
                                         let base = rt
                                             .browser
                                             .video_rect
                                             .as_ref()
-                                            .map(|r| compute_overlay_placement(r, 140))
+                                            .map(|r| compute_overlay_placement(r, cur_h, scale))
                                             .map(|(bx, by, _, _)| (bx, by))
                                             .unwrap_or((ax, ay));
                                         rt.manual_overlay_offset =
@@ -2581,7 +2615,7 @@ mod tests {
     }
 
     #[test]
-    fn places_overlay_below_windowed_video_and_inside_fullscreen() {
+    fn places_overlay_inside_windowed_video_and_fullscreen() {
         let normal = VideoViewportRect {
             left: 24,
             top: 130,
@@ -2598,12 +2632,28 @@ mod tests {
             is_fullscreen: false,
             from_player: true,
         };
-        let (x, y, w, h) = compute_overlay_placement(&normal, 140);
-        assert_eq!(w, 840);
+        let (x, y, w, h) = compute_overlay_placement(&normal, 140, 1.0);
+        assert_eq!(w, 680);
         assert_eq!(h, 140);
-        assert_eq!(x, 554 - 420);
-        assert_eq!(y, 732);
+        assert_eq!(x, 554 - 340);
+        // Inside bottom of video above YouTube's control bar (726 - 140 - 44 = 542).
+        assert_eq!(y, 542);
+        assert!(x >= normal.left && x + w <= normal.right);
+        assert!(y >= normal.top && y + h <= normal.bottom);
 
+        // Narrow side-by-side window must never spill horizontally outside the video.
+        let narrow = VideoViewportRect {
+            left: 960,
+            top: 120,
+            right: 1360,
+            bottom: 520,
+            ..normal.clone()
+        };
+        let (nx, ny, nw, nh) = compute_overlay_placement(&narrow, 140, 1.0);
+        assert!(nx >= narrow.left && nx + nw <= narrow.right);
+        assert!(ny >= narrow.top && ny + nh <= narrow.bottom);
+
+        // 125% DPI fullscreen matches physical coordinates cleanly above controls.
         let fs = VideoViewportRect {
             left: 0,
             top: 0,
@@ -2612,21 +2662,10 @@ mod tests {
             is_fullscreen: true,
             ..normal.clone()
         };
-        let (fx, fy, fw, fh) = compute_overlay_placement(&fs, 140);
-        assert_eq!(fw, 860);
-        assert_eq!(fh, 140);
-        assert_eq!(fx, 530);
-        assert_eq!(fy, 1200 - 140 - 68);
-
-        let theater_tall = VideoViewportRect {
-            left: 0,
-            top: 80,
-            right: 1920,
-            bottom: 1120,
-            is_fullscreen: false,
-            ..normal
-        };
-        let (_, ty, _, _) = compute_overlay_placement(&theater_tall, 140);
-        assert_eq!(ty, 1120 - 140 - 56);
+        let (fx, fy, fw, fh) = compute_overlay_placement(&fs, 175, 1.25);
+        assert_eq!(fw, 875);
+        assert_eq!(fh, 175);
+        assert_eq!(fx, 1920 / 2 - 875 / 2);
+        assert_eq!(fy, 1200 - 175 - 68);
     }
 }

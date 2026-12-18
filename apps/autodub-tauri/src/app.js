@@ -852,7 +852,7 @@
           await invoke('open_donate_url');
         } catch {}
       } else {
-        window.open('https://www.paypal.com/donate/?business=admin%40d3s.one&no_recurring=0&item_name=Auto+Dub+Translate&currency_code=USD', '_blank');
+        window.open('https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD', '_blank');
       }
     });
   }

@@ -2097,8 +2097,8 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
 
 #[tauri::command]
 fn open_donate_url() -> Result<(), String> {
-    const PAYPAL_DONATE_URL: &str = "https://www.paypal.com/donate/?business=admin%40d3s.one&no_recurring=0&item_name=Auto+Dub+Translate&currency_code=USD";
-    autodub_native::open_external_url(PAYPAL_DONATE_URL)
+    const PAYPAL_SUPPORT_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD";
+    autodub_native::open_external_url(PAYPAL_SUPPORT_URL)
 }
 
 #[tauri::command]

@@ -10,6 +10,26 @@ pub mod windows_monitor;
 
 use serde::{Deserialize, Serialize};
 
+/// Screen coordinates of the active YouTube player viewport and its host monitor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoViewportRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub monitor_left: i32,
+    pub monitor_top: i32,
+    pub monitor_right: i32,
+    pub monitor_bottom: i32,
+    pub work_left: i32,
+    pub work_top: i32,
+    pub work_right: i32,
+    pub work_bottom: i32,
+    pub is_fullscreen: bool,
+    pub from_player: bool,
+}
+
 /// Snapshot of browser / YouTube state detected automatically from the OS without extensions.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +47,8 @@ pub struct DetectedBrowserMedia {
     pub position_ms: u64,
     pub duration_ms: u64,
     pub on_current_desktop: bool,
+    #[serde(default)]
+    pub video_rect: Option<VideoViewportRect>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

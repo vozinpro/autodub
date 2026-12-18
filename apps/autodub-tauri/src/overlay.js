@@ -11,6 +11,7 @@
     calibFill: document.getElementById('calibFill'),
     subTr: document.getElementById('overlaySubTr'),
     subSrc: document.getElementById('overlaySubSrc'),
+    btnSnapOverlay: document.getElementById('btnSnapOverlay'),
     btnOpDown: document.getElementById('btnOpDown'),
     btnOpUp: document.getElementById('btnOpUp'),
     btnFontDown: document.getElementById('btnFontDown'),
@@ -118,6 +119,13 @@
     if (listen) {
       await listen('autodub-status', (ev) => renderSnapshot(ev.payload));
     }
+  }
+
+  if (els.btnSnapOverlay) {
+    els.btnSnapOverlay.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (invoke) await invoke('reset_overlay_position');
+    });
   }
 
   if (els.btnOpDown) {

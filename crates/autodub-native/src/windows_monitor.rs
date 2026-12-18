@@ -9,7 +9,10 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, TRUE};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     eConsole, eRender, IAudioSessionControl, IAudioSessionControl2, IAudioSessionManager2,
@@ -32,13 +35,13 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, SW_SHOWNORMAL,
+    EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_SHOWNORMAL,
 };
 
 use autodub_core::youtube::extract_video_id;
 
-use crate::DetectedBrowserMedia;
+use crate::{DetectedBrowserMedia, VideoViewportRect};
 
 const BROWSER_EXES: &[&str] = &["msedge.exe", "chrome.exe", "brave.exe", "opera.exe", "firefox.exe"];
 
@@ -60,6 +63,8 @@ struct PersistentComCaches {
     uia: Option<IUIAutomation>,
     smtc_mgr: Option<GlobalSystemMediaTransportControlsSessionManager>,
     vdm: Option<IVirtualDesktopManager>,
+    cached_win_rect: Option<(isize, i32, i32, i32, i32)>,
+    cached_video_rect: Option<VideoViewportRect>,
 }
 
 impl PersistentComCaches {
@@ -68,7 +73,42 @@ impl PersistentComCaches {
             uia: None,
             smtc_mgr: None,
             vdm: None,
+            cached_win_rect: None,
+            cached_video_rect: None,
         }
+    }
+
+    fn resolve_video_rect(&mut self, hwnd: HWND, force_uia: bool) -> Option<VideoViewportRect> {
+        if hwnd.0.is_null() {
+            self.cached_win_rect = None;
+            self.cached_video_rect = None;
+            return None;
+        }
+        if unsafe { IsIconic(hwnd).as_bool() } {
+            return None;
+        }
+        let mut win_rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut win_rect) }.is_err() {
+            return None;
+        }
+        if win_rect.right <= win_rect.left + 120 || win_rect.bottom <= win_rect.top + 120 {
+            return None;
+        }
+        let key = (
+            hwnd.0 as isize,
+            win_rect.left,
+            win_rect.top,
+            win_rect.right,
+            win_rect.bottom,
+        );
+        if !force_uia && self.cached_win_rect == Some(key) {
+            return self.cached_video_rect.clone();
+        }
+        let uia = self.uia().cloned();
+        let rect = read_video_rect_for_hwnd(uia.as_ref(), hwnd, &win_rect);
+        self.cached_win_rect = Some(key);
+        self.cached_video_rect = rect.clone();
+        rect
     }
 
     fn uia(&mut self) -> Option<&IUIAutomation> {
@@ -360,6 +400,87 @@ fn read_url_from_browser_hwnd(uia: &IUIAutomation, hwnd: HWND) -> Option<String>
         }
     }
     None
+}
+
+fn read_video_rect_for_hwnd(
+    uia: Option<&IUIAutomation>,
+    hwnd: HWND,
+    win_rect: &RECT,
+) -> Option<VideoViewportRect> {
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let (mon, work) = unsafe {
+        let hmon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            (mi.rcMonitor, mi.rcWork)
+        } else {
+            (*win_rect, *win_rect)
+        }
+    };
+
+    let win_fullscreen = win_rect.left <= mon.left + 2
+        && win_rect.top <= mon.top + 2
+        && win_rect.right >= mon.right - 2
+        && win_rect.bottom >= mon.bottom - 2;
+
+    if let Some(uia) = uia {
+        unsafe {
+            if let Ok(root) = uia.ElementFromHandle(hwnd) {
+                if let Ok(cond) = uia.CreatePropertyCondition(
+                    UIA_AutomationIdPropertyId,
+                    &VARIANT::from("movie_player"),
+                ) {
+                    if let Ok(elem) = root.FindFirst(TreeScope_Descendants, &cond) {
+                        if let Ok(pr) = elem.CurrentBoundingRectangle() {
+                            if (pr.right - pr.left) >= 200 && (pr.bottom - pr.top) >= 120 {
+                                let mon_w = (mon.right - mon.left).max(1);
+                                let mon_h = (mon.bottom - mon.top).max(1);
+                                let player_fullscreen =
+                                    (pr.right - pr.left) >= (mon_w - 8)
+                                        && (pr.bottom - pr.top) >= (mon_h - 8);
+                                return Some(VideoViewportRect {
+                                    left: pr.left,
+                                    top: pr.top,
+                                    right: pr.right,
+                                    bottom: pr.bottom,
+                                    monitor_left: mon.left,
+                                    monitor_top: mon.top,
+                                    monitor_right: mon.right,
+                                    monitor_bottom: mon.bottom,
+                                    work_left: work.left,
+                                    work_top: work.top,
+                                    work_right: work.right,
+                                    work_bottom: work.bottom,
+                                    is_fullscreen: win_fullscreen || player_fullscreen,
+                                    from_player: true,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback to host browser window bounds when UIA movie_player is unavailable.
+    Some(VideoViewportRect {
+        left: win_rect.left.max(mon.left),
+        top: win_rect.top.max(mon.top),
+        right: win_rect.right.min(mon.right),
+        bottom: win_rect.bottom.min(mon.bottom),
+        monitor_left: mon.left,
+        monitor_top: mon.top,
+        monitor_right: mon.right,
+        monitor_bottom: mon.bottom,
+        work_left: work.left,
+        work_top: work.top,
+        work_right: work.right,
+        work_bottom: work.bottom,
+        is_fullscreen: win_fullscreen,
+        from_player: false,
+    })
 }
 
 struct SmtcSnapshot {
@@ -662,6 +783,7 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
 
     if let Some(h) = matched_hwnd {
         LAST_YOUTUBE_HWND.store(h.0 as isize, Ordering::SeqCst);
+        out.video_rect = caches.resolve_video_rect(h, true);
     } else if let Some(first_win) = windows.first() {
         out.on_current_desktop = caches.is_hwnd_on_current_desktop(first_win.hwnd);
         LAST_YOUTUBE_HWND.store(first_win.hwnd.0 as isize, Ordering::SeqCst);
@@ -671,8 +793,13 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
         if out.browser_name.is_empty() {
             out.browser_name = first_win.exe.clone();
         }
+        if out.video_id.is_some() || first_win.title.to_lowercase().contains("youtube") {
+            out.video_rect = caches.resolve_video_rect(first_win.hwnd, true);
+        }
     } else {
         LAST_YOUTUBE_HWND.store(0, Ordering::SeqCst);
+        caches.cached_win_rect = None;
+        caches.cached_video_rect = None;
     }
 
     let _ = std::mem::size_of::<BSTR>();
@@ -696,10 +823,12 @@ fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     let smtc = read_smtc_browser_session(caches);
 
     let last_hwnd = HWND(LAST_YOUTUBE_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void);
+    let video_rect = caches.resolve_video_rect(last_hwnd, false);
     let mut out = DetectedBrowserMedia {
         audio_active,
         audio_peak,
         on_current_desktop: caches.is_hwnd_on_current_desktop(last_hwnd),
+        video_rect,
         ..Default::default()
     };
 

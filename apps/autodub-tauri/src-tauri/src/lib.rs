@@ -29,7 +29,7 @@ use autodub_native::{
     set_browser_ducking,
     stt_onnx::{ensure_stt_installed, is_stt_installed, stt_matches_target_lang, LocalSttEngine},
     tts_engine::{has_offline_voice_available, NativeTtsPlayer},
-    DetectedBrowserMedia, LoopbackMonitorStatus,
+    DetectedBrowserMedia, LoopbackMonitorStatus, VideoViewportRect,
 };
 
 fn default_overlay_opacity() -> f32 {
@@ -304,6 +304,11 @@ fn update_video_calibration(active: &mut ActiveVideoContext, pos_ms: u64, user_r
 struct DaemonRuntime {
     config: AutoMonitorConfig,
     overlay_pos: Option<(i32, i32)>,
+    last_auto_placement: Option<(i32, i32, i32, i32)>,
+    last_auto_move_at: Option<Instant>,
+    manual_overlay_offset: Option<(i32, i32)>,
+    last_track_fullscreen: Option<bool>,
+    last_track_vid: Option<String>,
     phase: String,
     browser: DetectedBrowserMedia,
     title_to_video_id: HashMap<String, String>,
@@ -337,6 +342,11 @@ impl DaemonRuntime {
         Self {
             config: persisted.config,
             overlay_pos: persisted.overlay_pos,
+            last_auto_placement: None,
+            last_auto_move_at: None,
+            manual_overlay_offset: None,
+            last_track_fullscreen: None,
+            last_track_vid: None,
             phase: "Đang quét trình duyệt (Edge / Chrome / Firefox)...".into(),
             browser: DetectedBrowserMedia::default(),
             title_to_video_id: HashMap::new(),
@@ -626,12 +636,111 @@ fn should_show_overlay(rt: &DaemonRuntime) -> bool {
     false
 }
 
+fn compute_overlay_placement(rect: &VideoViewportRect, ov_height: i32) -> (i32, i32, i32, i32) {
+    let height = ov_height.clamp(120, 220);
+    let vid_w = (rect.right - rect.left).max(320);
+
+    if rect.is_fullscreen {
+        let (ml, mt, mr, mb) = (
+            rect.monitor_left,
+            rect.monitor_top,
+            rect.monitor_right,
+            rect.monitor_bottom,
+        );
+        let max_w = ((mr - ml) - 48).max(360);
+        let width = 860.min(max_w);
+        let center_x = rect.left + vid_w / 2;
+        let x = (center_x - width / 2).clamp(ml + 12, (mr - width - 12).max(ml + 12));
+        let y = (rect.bottom.min(mb) - height - 68).clamp(mt + 12, (mb - height - 16).max(mt + 12));
+        return (x, y, width, height);
+    }
+
+    let (wl, wt, wr, wb) = (rect.work_left, rect.work_top, rect.work_right, rect.work_bottom);
+    let max_w = ((wr - wl) - 24).max(360);
+    let width = (vid_w - 24).clamp(440, 840).min(max_w);
+    let center_x = rect.left + vid_w / 2;
+    let x = (center_x - width / 2).clamp(wl + 12, (wr - width - 12).max(wl + 12));
+
+    let y = if rect.from_player {
+        if rect.bottom < wt + 80 || rect.top > wb - 80 {
+            (wb - height - 24).max(wt + 12)
+        } else if rect.bottom + 6 + height <= wb {
+            rect.bottom + 6
+        } else {
+            (rect.bottom.min(wb) - height - 56).max(wt + 12)
+        }
+    } else {
+        (rect.bottom.min(wb) - height - 60).max(wt + 12)
+    };
+    (x, y, width, height)
+}
+
+fn sync_overlay_placement(app: &AppHandle, shared: &AppSharedState) {
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let cur_size = overlay.outer_size().ok();
+    let cur_pos = overlay.outer_position().ok();
+    let base_h = cur_size.map(|s| s.height as i32).unwrap_or(140).clamp(120, 220);
+
+    let desired = {
+        let Ok(mut rt) = shared.runtime.lock() else {
+            return;
+        };
+        let Some(rect) = rt.browser.video_rect.clone() else {
+            return;
+        };
+        let active_vid = rt.active.as_ref().map(|a| a.video_id.clone());
+        if rt.last_track_fullscreen != Some(rect.is_fullscreen) || rt.last_track_vid != active_vid {
+            rt.last_track_fullscreen = Some(rect.is_fullscreen);
+            rt.last_track_vid = active_vid;
+            rt.manual_overlay_offset = None;
+        }
+        let (ax, ay, tw, th) = compute_overlay_placement(&rect, base_h);
+        let (tx, ty) = if let Some((dx, dy)) = rt.manual_overlay_offset {
+            let (bl, bt, br, bb) = if rect.is_fullscreen {
+                (rect.monitor_left, rect.monitor_top, rect.monitor_right, rect.monitor_bottom)
+            } else {
+                (rect.work_left, rect.work_top, rect.work_right, rect.work_bottom)
+            };
+            (
+                (ax + dx).clamp(bl + 8, (br - tw - 8).max(bl + 8)),
+                (ay + dy).clamp(bt + 8, (bb - th - 8).max(bt + 8)),
+            )
+        } else {
+            (ax, ay)
+        };
+        rt.last_auto_placement = Some((tx, ty, tw, th));
+        (tx, ty, tw, th)
+    };
+
+    let (tx, ty, tw, th) = desired;
+    let need_resize = cur_size.is_none_or(|s| {
+        ((s.width as i32) - tw).abs() > 16 || ((s.height as i32) - th).abs() > 8
+    });
+    let need_move = cur_pos.is_none_or(|p| (p.x - tx).abs() > 3 || (p.y - ty).abs() > 3);
+    if need_resize || need_move {
+        if let Ok(mut rt) = shared.runtime.lock() {
+            rt.last_auto_move_at = Some(Instant::now());
+        }
+    }
+    if need_resize {
+        let _ = overlay.set_size(tauri::PhysicalSize::new(tw as u32, th as u32));
+    }
+    if need_move {
+        let _ = overlay.set_position(tauri::PhysicalPosition::new(tx, ty));
+    }
+}
+
 fn sync_overlay_visibility(app: &AppHandle, shared: &AppSharedState) {
     let show = shared
         .runtime
         .lock()
         .map(|rt| should_show_overlay(&rt))
         .unwrap_or(false);
+    if show {
+        sync_overlay_placement(app, shared);
+    }
     if let Some(overlay) = app.get_webview_window("overlay") {
         if show {
             let _ = overlay.show();
@@ -1589,7 +1698,7 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                 )
             };
 
-            let run_full_uia = !has_active || (tick_count % 20 == 0);
+            let run_full_uia = !has_active || (tick_count % 10 == 0);
             let mut media = if run_full_uia {
                 tokio::task::spawn_blocking(detect_browser_media)
                     .await
@@ -2063,6 +2172,8 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                 }
             }
 
+            sync_overlay_placement(&app, &shared);
+
             let overlay_should_show = shared
                 .runtime
                 .lock()
@@ -2099,6 +2210,14 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
 fn open_donate_url() -> Result<(), String> {
     const PAYPAL_SUPPORT_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD";
     autodub_native::open_external_url(PAYPAL_SUPPORT_URL)
+}
+
+#[tauri::command]
+fn reset_overlay_position(app: AppHandle, state: State<'_, AppSharedState>) {
+    if let Ok(mut rt) = state.runtime.lock() {
+        rt.manual_overlay_offset = None;
+    }
+    sync_overlay_placement(&app, state.inner());
 }
 
 #[tauri::command]
@@ -2341,8 +2460,30 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Moved(pos) => {
                     if window.label() == "overlay" {
-                        if let Ok(mut rt) = shared_events.runtime.lock() {
-                            rt.overlay_pos = Some((pos.x, pos.y));
+                        let visible = window.is_visible().unwrap_or(false);
+                        if visible {
+                            if let Ok(mut rt) = shared_events.runtime.lock() {
+                                let recent_auto = rt
+                                    .last_auto_move_at
+                                    .is_some_and(|t| t.elapsed() < Duration::from_millis(350));
+                                if recent_auto {
+                                    // Ignore asynchronous WM_MOVE triggered by our own auto placement.
+                                } else if let Some((ax, ay, _, _)) = rt.last_auto_placement {
+                                    if (pos.x - ax).abs() > 10 || (pos.y - ay).abs() > 10 {
+                                        let base = rt
+                                            .browser
+                                            .video_rect
+                                            .as_ref()
+                                            .map(|r| compute_overlay_placement(r, 140))
+                                            .map(|(bx, by, _, _)| (bx, by))
+                                            .unwrap_or((ax, ay));
+                                        rt.manual_overlay_offset =
+                                            Some((pos.x - base.0, pos.y - base.1));
+                                    }
+                                } else {
+                                    rt.overlay_pos = Some((pos.x, pos.y));
+                                }
+                            }
                         }
                     }
                 }
@@ -2359,6 +2500,7 @@ pub fn run() {
             load_caption_text,
             activate_local_captions,
             open_donate_url,
+            reset_overlay_position,
             check_app_update,
             install_app_update
         ])
@@ -2421,5 +2563,55 @@ mod tests {
         assert!((step_overlay_opacity(0.70, -1) - 0.60).abs() < 0.001);
         assert!((step_overlay_opacity(1.0, 1) - 1.0).abs() < 0.001);
         assert!((step_overlay_opacity(0.0, -1) - 0.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn places_overlay_below_windowed_video_and_inside_fullscreen() {
+        let normal = VideoViewportRect {
+            left: 24,
+            top: 130,
+            right: 1084,
+            bottom: 726,
+            monitor_left: 0,
+            monitor_top: 0,
+            monitor_right: 1920,
+            monitor_bottom: 1200,
+            work_left: 0,
+            work_top: 0,
+            work_right: 1920,
+            work_bottom: 1152,
+            is_fullscreen: false,
+            from_player: true,
+        };
+        let (x, y, w, h) = compute_overlay_placement(&normal, 140);
+        assert_eq!(w, 840);
+        assert_eq!(h, 140);
+        assert_eq!(x, 554 - 420);
+        assert_eq!(y, 732);
+
+        let fs = VideoViewportRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1200,
+            is_fullscreen: true,
+            ..normal.clone()
+        };
+        let (fx, fy, fw, fh) = compute_overlay_placement(&fs, 140);
+        assert_eq!(fw, 860);
+        assert_eq!(fh, 140);
+        assert_eq!(fx, 530);
+        assert_eq!(fy, 1200 - 140 - 68);
+
+        let theater_tall = VideoViewportRect {
+            left: 0,
+            top: 80,
+            right: 1920,
+            bottom: 1120,
+            is_fullscreen: false,
+            ..normal
+        };
+        let (_, ty, _, _) = compute_overlay_placement(&theater_tall, 140);
+        assert_eq!(ty, 1120 - 140 - 56);
     }
 }

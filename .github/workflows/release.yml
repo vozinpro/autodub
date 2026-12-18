@@ -1,4 +1,4 @@
-name: Release Multi-Platform Auto Dub Translate
+name: Release Windows (Auto Dub Translate)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.1)'
+        description: 'Release tag (e.g. v0.1.0)'
         required: false
         default: 'v0.1.0'
 
@@ -57,57 +57,8 @@ jobs:
           name: win-${{ matrix.arch }}
           path: upload/${{ matrix.asset_name }}
 
-  build-ffi-macos:
-    needs: test-workspace
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - name: Build universal macOS FFI library
-        run: |
-          cargo build --release -p autodub-ffi --target aarch64-apple-darwin
-          cargo build --release -p autodub-ffi --target x86_64-apple-darwin
-          mkdir -p upload
-          lipo -create \
-            target/aarch64-apple-darwin/release/libautodub_ffi.dylib \
-            target/x86_64-apple-darwin/release/libautodub_ffi.dylib \
-            -output upload/libautodub_ffi-macos-universal.dylib
-          cp crates/autodub-ffi/include/autodub_ffi.h upload/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ffi-macos
-          path: upload/*
-
-  build-ffi-android:
-    needs: test-workspace
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
-      - uses: android-actions/setup-android@v3
-      - name: Install NDK & cargo-ndk
-        run: |
-          sdkmanager "ndk;27.2.12479018"
-          cargo install cargo-ndk --locked
-      - name: Build Android JNI .so libraries
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-        run: |
-          mkdir -p upload/jniLibs
-          cargo ndk -t arm64-v8a -t armeabi-v7a -o upload/jniLibs build -p autodub-ffi --release
-          cp crates/autodub-ffi/include/autodub_ffi.h upload/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ffi-android
-          path: upload/*
-
   publish-release:
-    needs: [build-windows, build-ffi-macos, build-ffi-android]
+    needs: build-windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -130,7 +81,7 @@ jobs:
           $manifest = @{
             version = $ver
             pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            notes = "Auto Dub Translate $tag"
+            notes = "Auto Dub Translate $tag (Windows ARM64 & x64)"
             assets = @{
               "windows-x86_64" = @{
                 url = "$baseUrl/AutoDubTranslate-win-x64.exe"
@@ -143,17 +94,13 @@ jobs:
             }
           } | ConvertTo-Json -Depth 5
           $manifest | Out-File -FilePath "release-assets/latest.json" -Encoding utf8
-          if (Test-Path "release-assets/jniLibs") {
-            Compress-Archive -Path "release-assets/jniLibs/*" -DestinationPath "release-assets/autodub-ffi-android-jniLibs.zip" -Force
-          }
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.manifest.outputs.tag }}
+          name: "Auto Dub Translate ${{ steps.manifest.outputs.tag }}"
+          generate_release_notes: true
           files: |
             release-assets/AutoDubTranslate-win-x64.exe
             release-assets/AutoDubTranslate-win-arm64.exe
-            release-assets/libautodub_ffi-macos-universal.dylib
-            release-assets/autodub-ffi-android-jniLibs.zip
-            release-assets/autodub_ffi.h
             release-assets/latest.json

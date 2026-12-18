@@ -48,6 +48,8 @@ pub struct DetectedBrowserMedia {
     pub duration_ms: u64,
     pub on_current_desktop: bool,
     #[serde(default)]
+    pub video_visible: bool,
+    #[serde(default)]
     pub video_rect: Option<VideoViewportRect>,
 }
 

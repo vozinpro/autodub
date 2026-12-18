@@ -625,7 +625,10 @@ fn should_show_overlay(rt: &DaemonRuntime) -> bool {
                     && a.rate_locked
                     && a.calib_locked_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5))
             });
-        return rt.browser.on_current_desktop && playing_now && (has_sub_now || is_calibrating || show_decision);
+        return rt.browser.on_current_desktop
+            && rt.browser.video_visible
+            && playing_now
+            && (has_sub_now || is_calibrating || show_decision);
     }
     if rt.config.loopback_fallback_enabled {
         let fresh_stt = rt

@@ -12,6 +12,9 @@ use windows::Media::Control::{
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, RECT, TRUE,
 };
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
@@ -43,9 +46,10 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-    ShowWindow, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+    EnumWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_HWNDPREV, SW_RESTORE,
+    SW_SHOW, SW_SHOWNORMAL, WS_EX_TRANSPARENT,
 };
 
 use autodub_core::youtube::extract_video_id;
@@ -589,6 +593,171 @@ fn read_video_rect_for_hwnd(
     })
 }
 
+fn window_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked: u32 = 0;
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    }
+    .is_ok()
+        && cloaked != 0
+}
+
+fn window_visual_rect(hwnd: HWND) -> Option<RECT> {
+    let mut ext = RECT::default();
+    if unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut ext as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+    }
+    .is_ok()
+    {
+        return Some(ext);
+    }
+    let mut wr = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut wr) }.is_ok() {
+        return Some(wr);
+    }
+    None
+}
+
+fn window_class_name(hwnd: HWND) -> String {
+    let mut buf = [0u16; 96];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    if len <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buf[..len as usize])
+}
+
+/// Returns true when the visible video rect (l, t, r, b) is mostly covered or its subtitle
+/// region is blocked by one or more overlapping windows above it in Z-order.
+fn is_rect_occluded_by_windows(vis: (i32, i32, i32, i32), occluders: &[RECT]) -> bool {
+    if occluders.is_empty() {
+        return false;
+    }
+    let (vl, vt, vr, vb) = vis;
+    let vw = (vr - vl).max(1);
+    let vh = (vb - vt).max(1);
+    let point_covered = |px: i32, py: i32| -> bool {
+        occluders
+            .iter()
+            .any(|o| px >= o.left && px < o.right && py >= o.top && py < o.bottom)
+    };
+
+    let mut covered_total = 0u32;
+    for row in [15, 40, 65, 85] {
+        let py = vt + (vh * row) / 100;
+        for col in [10, 30, 50, 70, 90] {
+            let px = vl + (vw * col) / 100;
+            if point_covered(px, py) {
+                covered_total += 1;
+            }
+        }
+    }
+    if covered_total >= 10 {
+        return true;
+    }
+
+    let sub_y = vt + (vh * 82) / 100;
+    let mut covered_sub = 0u32;
+    for col in [30, 50, 70] {
+        let px = vl + (vw * col) / 100;
+        if point_covered(px, sub_y) {
+            covered_sub += 1;
+        }
+    }
+    covered_sub >= 2
+}
+
+fn is_video_visible_and_unoccluded(
+    caches: &mut PersistentComCaches,
+    target_hwnd: HWND,
+    rect: Option<&VideoViewportRect>,
+) -> bool {
+    if target_hwnd.0.is_null() {
+        return false;
+    }
+    unsafe {
+        if !IsWindowVisible(target_hwnd).as_bool() || IsIconic(target_hwnd).as_bool() {
+            return false;
+        }
+    }
+    if window_cloaked(target_hwnd) || !caches.is_hwnd_on_current_desktop(target_hwnd) {
+        return false;
+    }
+    let Some(r) = rect else {
+        return false;
+    };
+    let (bl, bt, br, bb) = if r.is_fullscreen {
+        (r.monitor_left, r.monitor_top, r.monitor_right, r.monitor_bottom)
+    } else {
+        (r.work_left, r.work_top, r.work_right, r.work_bottom)
+    };
+    let vis_l = r.left.max(bl);
+    let vis_t = r.top.max(bt);
+    let vis_r = r.right.min(br);
+    let vis_b = r.bottom.min(bb);
+    if (vis_r - vis_l) < 160 || (vis_b - vis_t) < 90 {
+        return false;
+    }
+
+    let my_pid = std::process::id();
+    let mut occluders: Vec<RECT> = Vec::new();
+    let mut cur = unsafe { GetWindow(target_hwnd, GW_HWNDPREV) };
+    let mut steps = 0usize;
+    while let Ok(w) = cur {
+        if w.0.is_null() || steps >= 256 {
+            break;
+        }
+        steps += 1;
+        cur = unsafe { GetWindow(w, GW_HWNDPREV) };
+
+        let visible = unsafe { IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() };
+        if !visible || window_cloaked(w) {
+            continue;
+        }
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+        if pid == my_pid {
+            continue;
+        }
+        let ex_style = unsafe { GetWindowLongW(w, GWL_EXSTYLE) };
+        if (ex_style & (WS_EX_TRANSPARENT.0 as i32)) != 0 {
+            continue;
+        }
+        let cls = window_class_name(w);
+        if matches!(
+            cls.as_str(),
+            "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Shell_InputSwitchTopLevelWindow"
+                | "TaskListThumbnailWnd"
+        ) {
+            continue;
+        }
+        let Some(wr) = window_visual_rect(w) else {
+            continue;
+        };
+        if (wr.right - wr.left) < 80 || (wr.bottom - wr.top) < 60 {
+            continue;
+        }
+        if wr.right <= vis_l || wr.left >= vis_r || wr.bottom <= vis_t || wr.top >= vis_b {
+            continue;
+        }
+        occluders.push(wr);
+    }
+
+    !is_rect_occluded_by_windows((vis_l, vis_t, vis_r, vis_b), &occluders)
+}
+
 struct SmtcSnapshot {
     app: String,
     title: String,
@@ -890,6 +1059,7 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     if let Some(h) = matched_hwnd {
         LAST_YOUTUBE_HWND.store(h.0 as isize, Ordering::SeqCst);
         out.video_rect = caches.resolve_video_rect(h, true);
+        out.video_visible = is_video_visible_and_unoccluded(caches, h, out.video_rect.as_ref());
     } else if let Some(first_win) = windows.first() {
         out.on_current_desktop = caches.is_hwnd_on_current_desktop(first_win.hwnd);
         LAST_YOUTUBE_HWND.store(first_win.hwnd.0 as isize, Ordering::SeqCst);
@@ -901,6 +1071,8 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
         }
         if out.video_id.is_some() || first_win.title.to_lowercase().contains("youtube") {
             out.video_rect = caches.resolve_video_rect(first_win.hwnd, true);
+            out.video_visible =
+                is_video_visible_and_unoccluded(caches, first_win.hwnd, out.video_rect.as_ref());
         }
     } else {
         LAST_YOUTUBE_HWND.store(0, Ordering::SeqCst);
@@ -929,11 +1101,31 @@ fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     let smtc = read_smtc_browser_session(caches);
 
     let last_hwnd = HWND(LAST_YOUTUBE_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void);
-    let video_rect = caches.resolve_video_rect(last_hwnd, false);
+    let win_title = if last_hwnd.0.is_null() {
+        String::new()
+    } else {
+        window_title_of(last_hwnd)
+    };
+    let switched_tab = smtc.as_ref().is_some_and(|s| {
+        let wt = win_title.to_lowercase();
+        let st = s.title.trim().to_lowercase();
+        !wt.is_empty() && !wt.contains("youtube") && (st.is_empty() || !wt.contains(&st))
+    });
+    let video_rect = if switched_tab {
+        None
+    } else {
+        caches.resolve_video_rect(last_hwnd, false)
+    };
+    let video_visible = if switched_tab {
+        false
+    } else {
+        is_video_visible_and_unoccluded(caches, last_hwnd, video_rect.as_ref())
+    };
     let mut out = DetectedBrowserMedia {
         audio_active,
         audio_peak,
         on_current_desktop: caches.is_hwnd_on_current_desktop(last_hwnd),
+        video_visible,
         video_rect,
         ..Default::default()
     };
@@ -1112,6 +1304,53 @@ mod tests {
     fn rejects_non_http_external_urls() {
         assert!(open_external_url("javascript:alert(1)").is_err());
         assert!(open_external_url("C:\\Windows\\explorer.exe").is_err());
+    }
+
+    #[test]
+    fn detects_window_occlusion_over_video_or_subtitle_band() {
+        let vis = (100, 100, 1100, 700);
+        // Empty or non-overlapping / tiny top-corner widget stays visible.
+        assert!(!is_rect_occluded_by_windows(vis, &[]));
+        assert!(!is_rect_occluded_by_windows(
+            vis,
+            &[RECT {
+                left: 1120,
+                top: 100,
+                right: 1600,
+                bottom: 700
+            }]
+        ));
+        assert!(!is_rect_occluded_by_windows(
+            vis,
+            &[RECT {
+                left: 100,
+                top: 100,
+                right: 320,
+                bottom: 240
+            }]
+        ));
+
+        // Window overlapping the lower subtitle area hides subtitles.
+        assert!(is_rect_occluded_by_windows(
+            vis,
+            &[RECT {
+                left: 350,
+                top: 480,
+                right: 950,
+                bottom: 850
+            }]
+        ));
+
+        // Maximized / large foreground app covering >=50% hides subtitles.
+        assert!(is_rect_occluded_by_windows(
+            vis,
+            &[RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080
+            }]
+        ));
     }
 
     #[test]

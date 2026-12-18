@@ -25,14 +25,17 @@ jobs:
 
   build-windows:
     needs: test-workspace
-    runs-on: windows-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: x86_64
+            runner: windows-latest
             target: x86_64-pc-windows-msvc
             asset_name: AutoDubTranslate-win-x64.exe
           - arch: aarch64
+            runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             asset_name: AutoDubTranslate-win-arm64.exe
     steps:
@@ -40,9 +43,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}
       - uses: Swatinem/rust-cache@v2
       - name: Build Tauri release binary
         shell: pwsh
@@ -75,23 +75,21 @@ jobs:
           $ver = $tag.TrimStart('v')
           $baseUrl = "https://github.com/${{ github.repository }}/releases/download/$tag"
 
-          $x64Hash = (Get-FileHash "release-assets/AutoDubTranslate-win-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-          $armHash = (Get-FileHash "release-assets/AutoDubTranslate-win-arm64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $assets = @{}
+          if (Test-Path "release-assets/AutoDubTranslate-win-x64.exe") {
+            $x64Hash = (Get-FileHash "release-assets/AutoDubTranslate-win-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+            $assets["windows-x86_64"] = @{ url = "$baseUrl/AutoDubTranslate-win-x64.exe"; sha256 = $x64Hash }
+          }
+          if (Test-Path "release-assets/AutoDubTranslate-win-arm64.exe") {
+            $armHash = (Get-FileHash "release-assets/AutoDubTranslate-win-arm64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+            $assets["windows-aarch64"] = @{ url = "$baseUrl/AutoDubTranslate-win-arm64.exe"; sha256 = $armHash }
+          }
 
           $manifest = @{
             version = $ver
             pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             notes = "Auto Dub Translate $tag (Windows ARM64 & x64)"
-            assets = @{
-              "windows-x86_64" = @{
-                url = "$baseUrl/AutoDubTranslate-win-x64.exe"
-                sha256 = $x64Hash
-              }
-              "windows-aarch64" = @{
-                url = "$baseUrl/AutoDubTranslate-win-arm64.exe"
-                sha256 = $armHash
-              }
-            }
+            assets = $assets
           } | ConvertTo-Json -Depth 5
           $manifest | Out-File -FilePath "release-assets/latest.json" -Encoding utf8
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
@@ -101,6 +99,5 @@ jobs:
           name: "Auto Dub Translate ${{ steps.manifest.outputs.tag }}"
           generate_release_notes: true
           files: |
-            release-assets/AutoDubTranslate-win-x64.exe
-            release-assets/AutoDubTranslate-win-arm64.exe
+            release-assets/AutoDubTranslate-win-*.exe
             release-assets/latest.json

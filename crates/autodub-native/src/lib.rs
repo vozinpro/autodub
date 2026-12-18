@@ -42,7 +42,7 @@ pub struct LoopbackMonitorStatus {
 
 #[cfg(target_os = "windows")]
 pub use windows_monitor::{
-    detect_browser_media, detect_playback_fast, detect_system_locale,
+    detect_browser_media, detect_playback_fast, detect_system_locale, open_external_url,
     restore_excluded_worker_volume, set_browser_ducking, set_excluded_worker_pid,
 };
 
@@ -69,3 +69,8 @@ pub fn detect_system_locale() -> String {
 
 #[cfg(not(target_os = "windows"))]
 pub fn set_excluded_worker_pid(_pid: u32) {}
+
+#[cfg(not(target_os = "windows"))]
+pub fn open_external_url(_url: &str) -> Result<(), String> {
+    Err("Unsupported platform".to_string())
+}

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{mpsc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows::core::{Interface, BOOL, BSTR, GUID};
+use windows::core::{w, Interface, BOOL, BSTR, GUID, HSTRING};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -30,10 +30,10 @@ use windows::Win32::UI::Accessibility::{
     UIA_AutomationIdPropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
     UIA_EditControlTypeId, UIA_ValuePatternId,
 };
-use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible,
+    GetWindowThreadProcessId, IsWindowVisible, SW_SHOWNORMAL,
 };
 
 use autodub_core::youtube::extract_video_id;
@@ -749,6 +749,29 @@ pub fn restore_excluded_worker_volume() {
     }
 }
 
+/// Opens an HTTPS URL directly in the user's default web browser via Win32 `ShellExecuteW`
+/// (avoids `explorer.exe` falling back to opening Documents on query-string URLs).
+pub fn open_external_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("Only http/https URLs are allowed".to_string());
+    }
+    let h = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(trimmed),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if (h.0 as isize) <= 32 {
+        return Err(format!("ShellExecuteW failed with code {}", h.0 as isize));
+    }
+    Ok(())
+}
+
 /// Returns the Windows user interface / locale tag (e.g. `"en-US"`, `"vi-VN"`, `"ja-JP"`).
 pub fn detect_system_locale() -> String {
     use windows::Win32::Globalization::GetUserDefaultLocaleName;
@@ -801,5 +824,11 @@ mod tests {
         let (pos_cap, _) =
             compute_smtc_position_ms(0, one_hour, base_ts, base_ts + two_hours, true, 1.0);
         assert_eq!(pos_cap, 3_600_000);
+    }
+
+    #[test]
+    fn rejects_non_http_external_urls() {
+        assert!(open_external_url("javascript:alert(1)").is_err());
+        assert!(open_external_url("C:\\Windows\\explorer.exe").is_err());
     }
 }

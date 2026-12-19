@@ -481,6 +481,13 @@ private fun AutoDubScreen(
     val s = PrefsStore.strings()
     val scroll = rememberScrollState()
     var langExpanded by remember { mutableStateOf(false) }
+    var voiceExpanded by remember { mutableStateOf(false) }
+    val voiceOptions = listOf(
+        "auto" to s.voiceAuto,
+        "google_tts" to s.voiceGoogleTts,
+        "system_tts" to s.voiceSystemTts,
+        "google_online" to s.voiceGoogleOnline
+    )
 
     Column(
         modifier = Modifier
@@ -626,6 +633,35 @@ private fun AutoDubScreen(
                                 onClick = {
                                     langExpanded = false
                                     AutoDubEngine.updatePrefs { it.copy(targetLang = lang.code) }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(s.voicePrefLabel, color = Color.White, fontSize = 14.sp)
+                Column {
+                    OutlinedButton(onClick = { voiceExpanded = true }) {
+                        val vLabel = voiceOptions.firstOrNull { it.first == state.prefs.voicePref }?.second
+                            ?: s.voiceAuto
+                        Text(vLabel, color = Color.White)
+                    }
+                    DropdownMenu(
+                        expanded = voiceExpanded,
+                        onDismissRequest = { voiceExpanded = false }
+                    ) {
+                        voiceOptions.forEach { (code, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    voiceExpanded = false
+                                    AutoDubEngine.updatePrefs { it.copy(voicePref = code) }
                                 }
                             )
                         }

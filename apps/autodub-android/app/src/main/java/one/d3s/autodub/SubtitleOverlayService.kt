@@ -62,13 +62,16 @@ class SubtitleOverlayService : Service() {
 
     private var dragHintView: TextView? = null
     private var btnVoice: Button? = null
+    private var voiceSpinner: Spinner? = null
     private var langSpinner: Spinner? = null
     private var statusPill: TextView? = null
     private var subTrView: TextView? = null
     private var subSrcView: TextView? = null
 
     private var spinnerLangCodes: List<String> = emptyList()
+    private val voiceCodes = listOf("auto", "google_tts", "system_tts", "google_online")
     private var suppressingSpinnerCallback = false
+    private var lastNotifText: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -162,10 +165,16 @@ class SubtitleOverlayService : Service() {
         root.background = bg
         cardBg = bg
 
-        // Header bar: drag handle + voice toggle + target lang + opacity +/- + font +/- + hide
-        val header = LinearLayout(this).apply {
+        // Row 1: drag handle + opacity +/- + font +/- + hide
+        val headerRow1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+        }
+        // Row 2: voice toggle + voice engine spinner + target language spinner
+        val headerRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
         }
 
         val hint = TextView(this).apply {
@@ -199,19 +208,52 @@ class SubtitleOverlayService : Service() {
         }
         btnVoice = voiceBtn
 
+        val strs = PrefsStore.strings()
+        val vSpinner = Spinner(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                dp(28),
+                1f
+            ).apply { marginStart = dp(6) }
+        }
+        val vLabels = listOf(strs.voiceAuto, strs.voiceGoogleTts, strs.voiceSystemTts, strs.voiceGoogleOnline)
+        val vAdapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            vLabels
+        ).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        vSpinner.adapter = vAdapter
+        vSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                (view as? TextView)?.apply {
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    textSize = 11f
+                }
+                if (suppressingSpinnerCallback) return
+                val code = voiceCodes.getOrNull(pos) ?: return
+                AutoDubEngine.updatePrefs { it.copy(voicePref = code) }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        voiceSpinner = vSpinner
+
         val spinner = Spinner(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                dp(86),
-                dp(26)
-            ).apply { marginStart = dp(4) }
+                0,
+                dp(28),
+                1f
+            ).apply { marginStart = dp(6) }
         }
         val items = langs.ifEmpty {
             listOf(
-                SupportedLanguage("vi", "Vietnamese", "Tiếng Việt"),
+                SupportedLanguage("vi", "Tiếng Việt", "Tiếng Việt"),
                 SupportedLanguage("en", "English", "English"),
-                SupportedLanguage("ja", "Japanese", "日本語"),
-                SupportedLanguage("ko", "Korean", "한국어"),
-                SupportedLanguage("zh-CN", "Chinese", "中文")
+                SupportedLanguage("ja", "日本語", "日本語"),
+                SupportedLanguage("ko", "한국어", "한국어"),
+                SupportedLanguage("zh-CN", "中文 (简体)", "中文 (简体)")
             )
         }
         spinnerLangCodes = items.map { it.code }
@@ -262,15 +304,19 @@ class SubtitleOverlayService : Service() {
             AutoDubEngine.updatePrefs { it.copy(showOverlay = false) }
         }
 
-        header.addView(hint)
-        header.addView(voiceBtn)
-        header.addView(spinner)
-        header.addView(btnOpDown)
-        header.addView(btnOpUp)
-        header.addView(btnFontDown)
-        header.addView(btnFontUp)
-        header.addView(btnHide)
-        root.addView(header)
+        headerRow1.addView(hint)
+        headerRow1.addView(btnOpDown)
+        headerRow1.addView(btnOpUp)
+        headerRow1.addView(btnFontDown)
+        headerRow1.addView(btnFontUp)
+        headerRow1.addView(btnHide)
+
+        headerRow2.addView(voiceBtn)
+        headerRow2.addView(vSpinner)
+        headerRow2.addView(spinner)
+
+        root.addView(headerRow1)
+        root.addView(headerRow2)
 
         val pill = TextView(this).apply {
             textSize = 11f
@@ -358,8 +404,11 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun updateOverlayFromState(st: DubUiState) {
-        val mgr = getSystemService(NotificationManager::class.java)
-        mgr.notify(NOTIF_ID, buildNotification(st.statusPhase))
+        if (lastNotifText != st.statusPhase) {
+            lastNotifText = st.statusPhase
+            val mgr = getSystemService(NotificationManager::class.java)
+            mgr.notify(NOTIF_ID, buildNotification(st.statusPhase))
+        }
 
         if (!st.showOverlayNow || !MediaTracker.hasAllRequiredPermissions(this)) {
             overlayRoot?.visibility = View.GONE
@@ -376,6 +425,13 @@ class SubtitleOverlayService : Service() {
 
         dragHintView?.text = "⋮⋮ ${(st.prefs.overlayOpacity * 100).roundToInt()}%"
         btnVoice?.text = if (st.prefs.voiceEnabled) "🔊" else "🔇"
+
+        val vIdx = voiceCodes.indexOf(st.prefs.voicePref)
+        if (vIdx >= 0 && voiceSpinner?.selectedItemPosition != vIdx) {
+            suppressingSpinnerCallback = true
+            voiceSpinner?.setSelection(vIdx, false)
+            suppressingSpinnerCallback = false
+        }
 
         val idx = spinnerLangCodes.indexOf(st.prefs.targetLang)
         if (idx >= 0 && langSpinner?.selectedItemPosition != idx) {

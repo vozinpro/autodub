@@ -4,9 +4,12 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +24,10 @@ import one.d3s.autodub.ffi.AutoDubCore
 import one.d3s.autodub.ffi.LoadedSession
 import one.d3s.autodub.ffi.MergedSegment
 import one.d3s.autodub.ffi.SupportedLanguage
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.abs
 
@@ -66,6 +73,10 @@ object AutoDubEngine {
 
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
+    @Volatile private var ttsEngineInUse: String? = null
+    @Volatile private var onlinePlayer: MediaPlayer? = null
+    @Volatile private var onlineSpeakJob: Job? = null
+    @Volatile private var speakingStartedAt = 0L
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
 
@@ -99,15 +110,72 @@ object AutoDubEngine {
         )
 
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        tts = TextToSpeech(context.applicationContext) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
-            if (ttsReady) {
+        initTtsForPref(prefs.voicePref)
+        startLoop()
+    }
+
+    private fun mediaSpeechAttrs(): AudioAttributes {
+        return AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
+
+    private fun initTtsForPref(voicePref: String) {
+        val ctx = appContext ?: return
+        val enginePkg: String? = when (voicePref) {
+            "google_tts" -> "com.google.android.tts"
+            "auto" -> "com.google.android.tts"
+            "system_tts" -> null
+            "google_online" -> return
+            else -> null
+        }
+        if (tts != null && ttsReady && ttsEngineInUse == (enginePkg ?: "__default__")) return
+
+        runCatching { tts?.stop(); tts?.shutdown() }
+        tts = null
+        ttsReady = false
+
+        val listener = TextToSpeech.OnInitListener { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+                ttsEngineInUse = enginePkg ?: "__default__"
+                tts?.setAudioAttributes(mediaSpeechAttrs())
                 configureTtsLocale(_state.value.prefs.targetLang)
+                Log.d("AutoDubEngine", "TTS initialized engine=${ttsEngineInUse} lang=${_state.value.prefs.targetLang}")
+            } else if (enginePkg != null) {
+                // Fallback automatically to device default TTS (e.g., Samsung SMT) if Google TTS failed to bind.
+                Log.w("AutoDubEngine", "TTS init failed for $enginePkg (status=$status), falling back to default engine")
+                ttsEngineInUse = "__default__"
+                val fallback = TextToSpeech(ctx) { st2 ->
+                    ttsReady = (st2 == TextToSpeech.SUCCESS)
+                    if (ttsReady) {
+                        tts?.setAudioAttributes(mediaSpeechAttrs())
+                        configureTtsLocale(_state.value.prefs.targetLang)
+                    }
+                    Log.d("AutoDubEngine", "Fallback TTS init status=$st2 ready=$ttsReady")
+                }
+                fallback.setOnUtteranceProgressListener(makeTtsProgressListener())
+                tts = fallback
+            } else {
+                Log.e("AutoDubEngine", "Default TTS init failed status=$status")
             }
         }
-        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+
+        val created = if (enginePkg != null) {
+            TextToSpeech(ctx, listener, enginePkg)
+        } else {
+            TextToSpeech(ctx, listener)
+        }
+        created.setOnUtteranceProgressListener(makeTtsProgressListener())
+        tts = created
+    }
+
+    private fun makeTtsProgressListener(): UtteranceProgressListener {
+        return object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 speakingNow = true
+                speakingStartedAt = System.currentTimeMillis()
                 requestDuckFocus()
             }
 
@@ -123,12 +191,11 @@ object AutoDubEngine {
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
+                Log.w("AutoDubEngine", "TTS utterance error code=$errorCode id=$utteranceId")
                 speakingNow = false
                 abandonDuckFocus()
             }
-        })
-
-        startLoop()
+        }
     }
 
     fun updatePrefs(transform: (AppPrefs) -> AppPrefs) {
@@ -148,6 +215,10 @@ object AutoDubEngine {
             calibratedRate = next.speechRate
             rateLocked = false
         }
+        if (prev.voicePref != next.voicePref) {
+            stopSpeaking()
+            initTtsForPref(next.voicePref)
+        }
         if (!next.voiceEnabled || !next.autoDetectEnabled) {
             stopSpeaking()
         }
@@ -164,22 +235,19 @@ object AutoDubEngine {
         startVideoLoad(vid, _state.value.prefs.targetLang)
     }
 
-    private fun configureTtsLocale(langCode: String) {
-        val engine = tts ?: return
-        if (!ttsReady) return
+    private fun configureTtsLocale(langCode: String): Boolean {
+        val engine = tts ?: return false
+        if (!ttsReady) return false
         val locale = Locale.forLanguageTag(langCode)
-        engine.language = locale
+        val res = engine.setLanguage(locale)
+        return res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
     }
 
     private fun requestDuckFocus() {
         val am = audioManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(attrs)
+                .setAudioAttributes(mediaSpeechAttrs())
                 .setOnAudioFocusChangeListener { }
                 .build()
             focusRequest = req
@@ -196,9 +264,88 @@ object AutoDubEngine {
     }
 
     private fun stopSpeaking() {
+        onlineSpeakJob?.cancel()
+        onlineSpeakJob = null
+        runCatching { onlinePlayer?.stop(); onlinePlayer?.release() }
+        onlinePlayer = null
         runCatching { tts?.stop() }
         speakingNow = false
+        speakingStartedAt = 0L
         abandonDuckFocus()
+    }
+
+    private fun speakPhrase(text: String, targetLang: String, rate: Float, voicePref: String, segIdx: Int) {
+        speakingNow = true
+        speakingStartedAt = System.currentTimeMillis()
+        if (voicePref != "google_online" && ttsReady && configureTtsLocale(targetLang)) {
+            val engine = tts
+            if (engine != null) {
+                engine.setAudioAttributes(mediaSpeechAttrs())
+                engine.setSpeechRate(rate.coerceIn(0.6f, 2.0f))
+                val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "seg_$segIdx")
+                if (rc == TextToSpeech.SUCCESS) {
+                    requestDuckFocus()
+                    return
+                }
+                Log.w("AutoDubEngine", "Native TTS speak() returned $rc, falling back to Google Online")
+            }
+        }
+        speakViaGoogleOnline(text, targetLang, rate)
+    }
+
+    private fun speakViaGoogleOnline(text: String, targetLang: String, rate: Float) {
+        val ctx = appContext ?: run { speakingNow = false; return }
+        onlineSpeakJob?.cancel()
+        onlineSpeakJob = scope.launch {
+            try {
+                val tl = URLEncoder.encode(targetLang, "UTF-8")
+                val q = URLEncoder.encode(text.take(240), "UTF-8")
+                val url = URL("https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$tl&q=$q")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "Mozilla/5.0")
+                }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                conn.disconnect()
+                if (bytes.size < 256) {
+                    speakingNow = false
+                    return@launch
+                }
+                val tmp = File(ctx.cacheDir, "tts_seg.mp3")
+                tmp.writeBytes(bytes)
+
+                runCatching { onlinePlayer?.release() }
+                val mp = MediaPlayer()
+                onlinePlayer = mp
+                mp.setAudioAttributes(mediaSpeechAttrs())
+                mp.setDataSource(tmp.absolutePath)
+                mp.setOnCompletionListener {
+                    speakingNow = false
+                    abandonDuckFocus()
+                    runCatching { it.release() }
+                    if (onlinePlayer === it) onlinePlayer = null
+                }
+                mp.setOnErrorListener { player, what, extra ->
+                    Log.w("AutoDubEngine", "MediaPlayer error what=$what extra=$extra")
+                    speakingNow = false
+                    abandonDuckFocus()
+                    runCatching { player.release() }
+                    if (onlinePlayer === player) onlinePlayer = null
+                    true
+                }
+                mp.prepare()
+                runCatching {
+                    mp.playbackParams = PlaybackParams().setSpeed(rate.coerceIn(0.6f, 2.0f))
+                }
+                requestDuckFocus()
+                mp.start()
+            } catch (e: Exception) {
+                Log.w("AutoDubEngine", "Google Online TTS failed: ${e.message}")
+                speakingNow = false
+                abandonDuckFocus()
+            }
+        }
     }
 
     private fun startLoop() {
@@ -277,7 +424,10 @@ object AutoDubEngine {
                         }
                     } else if (media.isPlaying || explicitUrlVideoId != null) {
                         ensureWindowTranslated(activeSess, posMs)
-                        if (prefs.voiceEnabled && !speakingNow && ttsReady) {
+                        if (speakingNow && speakingStartedAt > 0L && (now - speakingStartedAt) > 25_000L) {
+                            stopSpeaking()
+                        }
+                        if (prefs.voiceEnabled && !speakingNow) {
                             val json = AutoDubCore.segmentsToJson(activeSess.segments)
                             if (!rateLocked && posMs > 8_000L) {
                                 calibratedRate = AutoDubCore.calibrateRate(
@@ -299,9 +449,8 @@ object AutoDubEngine {
                                 val seg = activeSess.segments.getOrNull(dir.segmentIndex)
                                 lastSpokenIdx = dir.segmentIndex
                                 spokenEndMs = seg?.endMs
-                                configureTtsLocale(activeSess.targetLang)
-                                tts?.setSpeechRate(dir.rate)
-                                tts?.speak(dir.text, TextToSpeech.QUEUE_FLUSH, null, "seg_${dir.segmentIndex}")
+                                Log.d("AutoDubEngine", "Speaking seg=${dir.segmentIndex} lang=${activeSess.targetLang} pref=${prefs.voicePref} rate=${dir.rate}")
+                                speakPhrase(dir.text, activeSess.targetLang, dir.rate, prefs.voicePref, dir.segmentIndex)
                             }
                         }
                     }

@@ -8,6 +8,7 @@ data class AppPrefs(
     val voiceEnabled: Boolean = true,
     val showOverlay: Boolean = true,
     val targetLang: String = "vi",
+    val voicePref: String = "auto",
     val speechRate: Float = 1.20f,
     val overlayOpacity: Float = 0.80f,
     val fontSizeSp: Float = 16f
@@ -28,6 +29,11 @@ data class LocalizedStrings(
     val permGranted: String,
     val openYoutube: String,
     val targetLangLabel: String,
+    val voicePrefLabel: String,
+    val voiceAuto: String,
+    val voiceGoogleTts: String,
+    val voiceSystemTts: String,
+    val voiceGoogleOnline: String,
     val speedLabel: String,
     val opacityLabel: String,
     val voiceLabel: String,
@@ -85,6 +91,11 @@ object PrefsStore {
                 permGranted = "Đã bật",
                 openYoutube = "Mở YouTube ngay",
                 targetLangLabel = "Ngôn ngữ dịch",
+                voicePrefLabel = "Nguồn giọng đọc",
+                voiceAuto = "Tự động",
+                voiceGoogleTts = "Google TTS (máy)",
+                voiceSystemTts = "Giọng hệ thống",
+                voiceGoogleOnline = "Google Online",
                 speedLabel = "Tốc độ đọc",
                 opacityLabel = "Độ mờ nền sub",
                 voiceLabel = "Thuyết minh",
@@ -122,6 +133,11 @@ object PrefsStore {
                 permGranted = "許可済み",
                 openYoutube = "YouTube を開く",
                 targetLangLabel = "翻訳言語",
+                voicePrefLabel = "音声エンジン",
+                voiceAuto = "自動",
+                voiceGoogleTts = "Google TTS",
+                voiceSystemTts = "システム音声",
+                voiceGoogleOnline = "Google オンライン",
                 speedLabel = "読み上げ速度",
                 opacityLabel = "字幕背景の不透明度",
                 voiceLabel = "音声吹き替え",
@@ -159,6 +175,11 @@ object PrefsStore {
                 permGranted = "Enabled",
                 openYoutube = "Open YouTube",
                 targetLangLabel = "Dubbing Language",
+                voicePrefLabel = "Voice Engine",
+                voiceAuto = "Auto",
+                voiceGoogleTts = "Google TTS",
+                voiceSystemTts = "System TTS",
+                voiceGoogleOnline = "Google Online",
                 speedLabel = "Speech Speed",
                 opacityLabel = "Sub Background",
                 voiceLabel = "Dubbed Voice",
@@ -191,6 +212,7 @@ object PrefsStore {
             voiceEnabled = sp.getBoolean("voiceEnabled", true),
             showOverlay = sp.getBoolean("showOverlay", true),
             targetLang = sp.getString("targetLang", null) ?: defaultSystemLang(),
+            voicePref = sp.getString("voicePref", null) ?: "auto",
             speechRate = sp.getFloat("speechRate", 1.20f).coerceIn(0.80f, 1.60f),
             overlayOpacity = sp.getFloat("overlayOpacity", 0.80f).coerceIn(0.0f, 1.0f),
             fontSizeSp = sp.getFloat("fontSizeSp", 16f).coerceIn(12f, 26f)
@@ -204,6 +226,7 @@ object PrefsStore {
             .putBoolean("voiceEnabled", prefs.voiceEnabled)
             .putBoolean("showOverlay", prefs.showOverlay)
             .putString("targetLang", prefs.targetLang)
+            .putString("voicePref", prefs.voicePref)
             .putFloat("speechRate", prefs.speechRate.coerceIn(0.80f, 1.60f))
             .putFloat("overlayOpacity", prefs.overlayOpacity.coerceIn(0.0f, 1.0f))
             .putFloat("fontSizeSp", prefs.fontSizeSp.coerceIn(12f, 26f))

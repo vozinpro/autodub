@@ -85,11 +85,16 @@ object AutoDubCore {
         return buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val code = o.optString("code", "en")
+                val label = o.optString("label", "")
+                    .ifBlank { o.optString("nativeName", "") }
+                    .ifBlank { o.optString("name", "") }
+                    .ifBlank { code }
                 add(
                     SupportedLanguage(
-                        code = o.optString("code", "en"),
-                        name = o.optString("name", "English"),
-                        nativeName = o.optString("nativeName", o.optString("name", "English"))
+                        code = code,
+                        name = label,
+                        nativeName = label
                     )
                 )
             }

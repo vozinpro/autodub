@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod cloud_client;
 pub mod lang;
 pub mod merger;

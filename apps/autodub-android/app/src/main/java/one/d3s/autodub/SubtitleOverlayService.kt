@@ -35,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import one.d3s.autodub.ffi.AutoDubCore
 import one.d3s.autodub.ffi.SupportedLanguage
 import kotlin.math.roundToInt
 
@@ -104,14 +105,17 @@ class SubtitleOverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_TOGGLE_AUTO_DUB -> AutoDubEngine.updatePrefs {
-                it.copy(autoDetectEnabled = !it.autoDetectEnabled)
+            ACTION_TOGGLE_AUTO_DUB -> {
+                AutoDubEngine.updatePrefs { it.copy(autoDetectEnabled = !it.autoDetectEnabled) }
+                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "notif_toggle_autodub"))
             }
-            ACTION_TOGGLE_VOICE -> AutoDubEngine.updatePrefs {
-                it.copy(voiceEnabled = !it.voiceEnabled)
+            ACTION_TOGGLE_VOICE -> {
+                AutoDubEngine.updatePrefs { it.copy(voiceEnabled = !it.voiceEnabled) }
+                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "notif_toggle_voice"))
             }
-            ACTION_TOGGLE_OVERLAY -> AutoDubEngine.updatePrefs {
-                it.copy(showOverlay = !it.showOverlay)
+            ACTION_TOGGLE_OVERLAY -> {
+                AutoDubEngine.updatePrefs { it.copy(showOverlay = !it.showOverlay) }
+                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "notif_toggle_sub"))
             }
         }
         return START_STICKY

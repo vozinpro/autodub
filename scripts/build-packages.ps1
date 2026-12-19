@@ -13,16 +13,25 @@ New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 # Remove older release zips
 Get-ChildItem $distDir -Filter '*.zip' -ErrorAction SilentlyContinue | Remove-Item -Force
 
-# 1. Edge & Chrome MV3 packages (identical standard Manifest V3)
+# 1. Edge & Chrome MV3 packages (identical standard Manifest V3, optional GA4 env injection)
+if (Test-Path $tmpRoot) { Remove-Item $tmpRoot -Recurse -Force }
+$mv3Dir = Join-Path $tmpRoot 'mv3'
+Copy-Item $srcDir $mv3Dir -Recurse -Force
+$mv3BgPath = Join-Path $mv3Dir 'background.js'
+if ($env:AUTODUB_GA_MEASUREMENT_ID -and $env:AUTODUB_GA_API_SECRET) {
+  $mv3Bg = Get-Content -Raw -Encoding UTF8 $mv3BgPath
+  $mv3Bg = $mv3Bg.Replace('__AUTODUB_GA_MEASUREMENT_ID__', $env:AUTODUB_GA_MEASUREMENT_ID.Trim())
+  $mv3Bg = $mv3Bg.Replace('__AUTODUB_GA_API_SECRET__', $env:AUTODUB_GA_API_SECRET.Trim())
+  [System.IO.File]::WriteAllText($mv3BgPath, $mv3Bg, $utf8NoBom)
+}
 $edgeZip = Join-Path $distDir "auto-dub-translate-edge-v$ver.zip"
 $chromeZip = Join-Path $distDir "auto-dub-translate-chrome-v$ver.zip"
-Compress-Archive -Path "$srcDir\*" -DestinationPath $edgeZip -CompressionLevel Optimal
+Compress-Archive -Path "$mv3Dir\*" -DestinationPath $edgeZip -CompressionLevel Optimal
 Copy-Item $edgeZip $chromeZip -Force
 
 # 2. Firefox Desktop + Firefox Android package (uses background.scripts + gecko id)
-if (Test-Path $tmpRoot) { Remove-Item $tmpRoot -Recurse -Force }
 $ffDir = Join-Path $tmpRoot 'firefox'
-Copy-Item $srcDir $ffDir -Recurse -Force
+Copy-Item $mv3Dir $ffDir -Recurse -Force
 
 $ffManifest = Get-Content -Raw -Encoding UTF8 (Join-Path $ffDir 'manifest.json') | ConvertFrom-Json
 $ffManifest.background = [ordered]@{

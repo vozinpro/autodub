@@ -48,6 +48,8 @@ jobs:
         shell: pwsh
         env:
           AUTODUB_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
+          AUTODUB_GA_MEASUREMENT_ID: ${{ secrets.AUTODUB_GA_MEASUREMENT_ID }}
+          AUTODUB_GA_API_SECRET: ${{ secrets.AUTODUB_GA_API_SECRET }}
         run: |
           cargo build --release -p autodub-tauri --target ${{ matrix.target }} --features tauri/custom-protocol
           New-Item -ItemType Directory -Force -Path upload | Out-Null
@@ -71,6 +73,9 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi
       - uses: Swatinem/rust-cache@v2
       - name: Build Rust FFI JNI libraries
+        env:
+          AUTODUB_GA_MEASUREMENT_ID: ${{ secrets.AUTODUB_GA_MEASUREMENT_ID }}
+          AUTODUB_GA_API_SECRET: ${{ secrets.AUTODUB_GA_API_SECRET }}
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMGR="$(command -v sdkmanager || echo "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager")"

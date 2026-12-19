@@ -538,6 +538,16 @@
         await translateRange(startIdx, INITIAL_BATCH_SIZE, sessionId);
         if (sessionId !== activeSessionId) return;
         console.info('[VI-Dub] Ready:', segments.length, 'segments ->', targetLang, '; sample:', segments[startIdx]?.textVi);
+        chrome.runtime.sendMessage({
+          type: 'TRACK_EVENT',
+          name: 'dub_session_start',
+          params: {
+            source_lang: sourceLang || 'auto',
+            target_lang: targetLang || 'vi',
+            voice_engine: settings.ttsEngine || 'auto',
+            segment_count: segments.length
+          }
+        }).catch(() => {});
         runTranslationPump(sessionId);
       } else {
         console.info('[VI-Dub] Ready (native target captions):', segments.length, 'segments');

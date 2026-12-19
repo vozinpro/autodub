@@ -247,10 +247,12 @@ class MainActivity : ComponentActivity() {
                                 startActivity(yt)
                             },
                             onOpenDonate = {
+                                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "donate_click"))
                                 val url = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD"
                                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             },
                             onOpenReleases = {
+                                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "check_update"))
                                 startActivity(
                                     Intent(
                                         Intent.ACTION_VIEW,
@@ -260,6 +262,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onAddQuickTile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 {
+                                    AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "add_quick_tile"))
                                     val s = PrefsStore.strings()
                                     val sbm = getSystemService(StatusBarManager::class.java)
                                     sbm?.requestAddTileService(

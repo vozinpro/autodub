@@ -31,6 +31,7 @@
     "https://www.youtube.com/*",
     "https://translate.googleapis.com/*",
     "https://api.mymemory.translated.net/*",
+    "https://www.google-analytics.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],

@@ -1,6 +1,6 @@
 mod updater;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,6 +11,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use autodub_core::{
+    analytics::{send_ga4_event, SharedAnalytics},
     calibrate_video_speech_rate, merge_cues, next_playback_directive_fixed, normalize_lang_code,
     parse_caption_body, text_matches_language_script, youtube::fetch_youtube_captions, DubCacheKey,
     FreeTranslator, LanguageInfo, MergedSegment, OriginalAudioDetection, TranslatorEngine,
@@ -536,13 +537,29 @@ struct AppSharedState {
     loopback: LoopbackFallbackMonitor,
     hotkey_mgr: Arc<Mutex<Option<GlobalHotkeyManager>>>,
     instance_guard: Arc<Mutex<Option<SingleInstanceGuard>>>,
+    analytics: Arc<SharedAnalytics>,
 }
 
 impl AppSharedState {
     fn persist_now(&self) {
         if let Ok(rt) = self.runtime.lock() {
             save_persisted_settings(&rt.config, rt.overlay_pos);
+            self.analytics.update_user_props(
+                Some(&rt.config.target_lang),
+                Some(&rt.config.voice_pref),
+                None,
+            );
         }
+    }
+
+    fn track_event(&self, event_name: &str, params: BTreeMap<String, serde_json::Value>) {
+        let Some(cfg) = self.analytics.snapshot() else {
+            return;
+        };
+        let name = event_name.to_string();
+        tauri::async_runtime::spawn(async move {
+            let _ = send_ga4_event(&cfg, &name, &params).await;
+        });
     }
 
     fn snapshot(&self) -> AutoDubStatusSnapshot {
@@ -988,6 +1005,13 @@ fn toggle_auto_detect(app: &AppHandle, shared: &AppSharedState) {
     }
 
     shared.persist_now();
+    shared.track_event(
+        "feature_used",
+        BTreeMap::from([
+            ("feature_name".to_string(), serde_json::json!("toggle_auto_detect")),
+            ("enabled".to_string(), serde_json::json!(enabled_now)),
+        ]),
+    );
     sync_overlay_visibility(app, shared);
     let _ = app.emit("autodub-status", shared.snapshot());
 }
@@ -1019,6 +1043,13 @@ fn toggle_voice_enabled(app: &AppHandle, shared: &AppSharedState) {
     }
 
     shared.persist_now();
+    shared.track_event(
+        "feature_used",
+        BTreeMap::from([
+            ("feature_name".to_string(), serde_json::json!("toggle_voice")),
+            ("enabled".to_string(), serde_json::json!(voice_now)),
+        ]),
+    );
     sync_overlay_visibility(app, shared);
     let _ = app.emit("autodub-status", shared.snapshot());
 }
@@ -1029,6 +1060,10 @@ fn toggle_sub_overlay(app: &AppHandle, shared: &AppSharedState) {
         rt.config.show_subtitle_overlay = !rt.config.show_subtitle_overlay;
     }
     shared.persist_now();
+    shared.track_event(
+        "feature_used",
+        BTreeMap::from([("feature_name".to_string(), serde_json::json!("toggle_sub_overlay"))]),
+    );
     sync_overlay_visibility(app, shared);
     let _ = app.emit("autodub-status", shared.snapshot());
 }
@@ -1696,7 +1731,7 @@ fn spawn_youtube_loader(shared: AppSharedState, video_id: String, target_lang: S
                 }
 
                 // Publish segments immediately and clear loading_video_key so sliding window can track live seeks too!
-                let start_pos_ms = {
+                let (start_pos_ms, voice_pref_for_ga) = {
                     let mut rt = shared.runtime.lock().expect("runtime mutex");
                     if rt.loading_video_key.as_deref() != Some(&key) {
                         return;
@@ -1704,6 +1739,7 @@ fn spawn_youtube_loader(shared: AppSharedState, video_id: String, target_lang: S
                     rt.loading_video_key = None;
                     let pos = effective_pos_ms(&rt);
                     let base_rate = rt.config.speech_rate;
+                    let vp = rt.config.voice_pref.clone();
                     rt.error = None;
                     rt.phase = format!("Đang dịch trực tiếp ({total} câu)...");
                     rt.active = Some(ActiveVideoContext {
@@ -1721,8 +1757,18 @@ fn spawn_youtube_loader(shared: AppSharedState, video_id: String, target_lang: S
                         rate_locked: false,
                         calib_locked_at: None,
                     });
-                    pos
+                    (pos, vp)
                 };
+
+                shared.track_event(
+                    "dub_session_start",
+                    BTreeMap::from([
+                        ("source_lang".to_string(), serde_json::json!(fetched.language_code)),
+                        ("target_lang".to_string(), serde_json::json!(target_lang)),
+                        ("voice_engine".to_string(), serde_json::json!(voice_pref_for_ga)),
+                        ("segment_count".to_string(), serde_json::json!(total)),
+                    ]),
+                );
 
                 let anchor_idx = segments
                     .iter()
@@ -2634,6 +2680,20 @@ pub fn run() {
 
     let persisted = load_persisted_settings();
     let initial_ui_lang = resolve_ui_lang(&persisted.config.ui_lang);
+    let analytics_dir = config_file_path()
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let (analytics_client, is_first_run) =
+        SharedAnalytics::new(&analytics_dir, std::env::consts::OS, env!("CARGO_PKG_VERSION"));
+    analytics_client.update_user_props(
+        Some(&persisted.config.target_lang),
+        Some(&persisted.config.voice_pref),
+        Some("free"),
+    );
+    let init_target_lang = persisted.config.target_lang.clone();
+    let init_voice_pref = persisted.config.voice_pref.clone();
+    let launch_ui_lang = initial_ui_lang.clone();
     let shared = AppSharedState {
         runtime: Arc::new(Mutex::new(DaemonRuntime::from_persisted(persisted))),
         translator: FreeTranslator::new(),
@@ -2643,6 +2703,7 @@ pub fn run() {
         loopback: LoopbackFallbackMonitor::new(),
         hotkey_mgr: Arc::new(Mutex::new(None)),
         instance_guard: Arc::new(Mutex::new(Some(instance_guard))),
+        analytics: Arc::new(analytics_client),
     };
 
     let shared_setup = shared.clone();
@@ -2650,6 +2711,15 @@ pub fn run() {
     tauri::Builder::default()
         .manage(shared)
         .setup(move |app| {
+            shared_setup.track_event(
+                "app_launch",
+                BTreeMap::from([
+                    ("is_first_run".to_string(), serde_json::json!(is_first_run)),
+                    ("ui_lang".to_string(), serde_json::json!(launch_ui_lang)),
+                    ("target_lang".to_string(), serde_json::json!(init_target_lang)),
+                    ("voice_engine".to_string(), serde_json::json!(init_voice_pref)),
+                ]),
+            );
             let (lbl_toggle, lbl_overlay, lbl_show, lbl_quit) = match initial_ui_lang.as_str() {
                 "vi" => ("Bật / Tắt thuyết minh", "Ẩn / Hiện phụ đề nổi", "Mở bảng điều khiển", "Thoát hoàn toàn"),
                 "ja" => ("吹き替え オン/オフ", "字幕オーバーレイ表示切替", "コントロールパネルを開く", "終了"),

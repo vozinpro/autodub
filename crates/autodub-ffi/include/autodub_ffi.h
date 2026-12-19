@@ -57,6 +57,28 @@ char *autodub_next_directive_json(
     float duck_volume
 );
 
+/** Initializes GA4 analytics in storage_dir, emits app_launch, returns client_id. Caller must free. */
+char *autodub_analytics_init(
+    const char *storage_dir,
+    const char *platform,
+    const char *app_version,
+    const char *target_lang,
+    const char *voice_engine
+);
+
+/** Updates GA4 user properties (pass "" to keep unchanged). */
+void autodub_analytics_set_user_props(
+    const char *target_lang,
+    const char *voice_engine,
+    const char *plan_tier
+);
+
+/** Sends a non-blocking GA4 analytics event with optional JSON params object. */
+void autodub_analytics_track(
+    const char *event_name,
+    const char *params_json
+);
+
 #ifdef __cplusplus
 }
 #endif

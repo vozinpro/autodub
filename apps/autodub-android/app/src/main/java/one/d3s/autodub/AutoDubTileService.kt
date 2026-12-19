@@ -8,6 +8,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import one.d3s.autodub.ffi.AutoDubCore
 
 /**
  * Quick Settings tile in the notification shade (alongside Wi-Fi / Bluetooth / Airplane mode)
@@ -50,6 +51,10 @@ class AutoDubTileService : TileService() {
         val current = AutoDubEngine.state.value.prefs.autoDetectEnabled
         val next = !current
         AutoDubEngine.updatePrefs { it.copy(autoDetectEnabled = next) }
+        AutoDubCore.analyticsTrack(
+            "feature_used",
+            mapOf("feature_name" to "quick_settings_tile", "enabled" to next)
+        )
         if (next) {
             runCatching { SubtitleOverlayService.start(applicationContext) }
         }

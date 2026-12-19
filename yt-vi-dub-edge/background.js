@@ -2,6 +2,80 @@
 
 importScripts('shared/languages.js');
 
+const GA4_CONFIG = {
+  measurementId: '__AUTODUB_GA_MEASUREMENT_ID__',
+  apiSecret: '__AUTODUB_GA_API_SECRET__'
+};
+
+let sessionIdCache = String(Math.floor(Date.now() / 1000));
+
+function isGa4Configured() {
+  return Boolean(
+    GA4_CONFIG.measurementId &&
+    GA4_CONFIG.apiSecret &&
+    !GA4_CONFIG.measurementId.startsWith('__') &&
+    !GA4_CONFIG.apiSecret.startsWith('__')
+  );
+}
+
+async function getAnalyticsClientId() {
+  try {
+    const stored = await chrome.storage.local.get('analyticsClientId');
+    if (stored?.analyticsClientId) return stored.analyticsClientId;
+    const cid = (crypto?.randomUUID ? crypto.randomUUID() : `${Date.now()}.${Math.floor(Math.random() * 1e9)}`);
+    await chrome.storage.local.set({ analyticsClientId: cid });
+    return cid;
+  } catch {
+    return `${Date.now()}.${Math.floor(Math.random() * 1e9)}`;
+  }
+}
+
+async function sendGa4Event(eventName, params = {}) {
+  if (!isGa4Configured() || !eventName) return false;
+  try {
+    const [clientId, settings] = await Promise.all([getAnalyticsClientId(), getSettings()]);
+    const appVersion = chrome.runtime.getManifest?.().version || '1.2.0';
+    const cleanName = String(eventName).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40) || 'event';
+    const safeParams = {
+      engagement_time_msec: 100,
+      session_id: sessionIdCache,
+      app_platform: 'extension',
+      app_version: appVersion,
+      plan_tier: 'free'
+    };
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v === undefined || v === null) continue;
+      const sk = String(k).toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40);
+      if (sk) safeParams[sk] = typeof v === 'string' ? v.slice(0, 100) : v;
+    }
+
+    const url =
+      `https://www.google-analytics.com/mp/collect` +
+      `?measurement_id=${encodeURIComponent(GA4_CONFIG.measurementId)}` +
+      `&api_secret=${encodeURIComponent(GA4_CONFIG.apiSecret)}`;
+
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: clientId,
+        non_personalized_ads: true,
+        user_properties: {
+          app_platform: { value: 'extension' },
+          app_version: { value: appVersion },
+          target_lang: { value: String(settings.targetLang || 'auto').slice(0, 36) },
+          voice_engine: { value: String(settings.ttsEngine || 'auto').slice(0, 36) },
+          plan_tier: { value: 'free' }
+        },
+        events: [{ name: cleanName, params: safeParams }]
+      })
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 const DEFAULT_SETTINGS = {
   enabled: true,
   targetLang: 'auto', // 'auto' (follows Edge UI language) | 'vi' | 'ko' | 'ja' | ...
@@ -60,10 +134,12 @@ chrome.runtime.onInstalled.addListener(async () => {
   } catch (err) {
     console.warn('[VI-Dub Background] Failed to initialize settings:', err);
   }
+  sendGa4Event('app_launch', { trigger: 'install_or_update' });
 });
 
 chrome.runtime.onStartup?.addListener(() => {
   setupContextMenus();
+  sendGa4Event('app_launch', { trigger: 'browser_startup' });
 });
 
 if (chrome.contextMenus?.onClicked) {
@@ -517,6 +593,13 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     })()
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (message.type === 'TRACK_EVENT') {
+    sendGa4Event(message.name, message.params || {})
+      .then((ok) => sendResponse({ ok }))
+      .catch(() => sendResponse({ ok: false }));
     return true;
   }
 

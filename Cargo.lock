@@ -126,7 +126,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "autodub-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-trait",
  "quick-xml 0.37.5",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "autodub-ffi"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "autodub-core",
  "serde",
@@ -151,7 +151,7 @@ dependencies = [
 
 [[package]]
 name = "autodub-native"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "autodub-core",
  "cpal",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "autodub-tauri"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "autodub-core",
  "autodub-native",

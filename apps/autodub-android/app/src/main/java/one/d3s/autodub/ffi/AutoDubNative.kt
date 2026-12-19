@@ -22,6 +22,22 @@ interface AutoDubJna : Library {
         fixedRate: Float,
         duckVolume: Float
     ): Pointer?
+    fun autodub_analytics_init(
+        storageDir: String,
+        platform: String,
+        appVersion: String,
+        targetLang: String,
+        voiceEngine: String
+    ): Pointer?
+    fun autodub_analytics_set_user_props(
+        targetLang: String,
+        voiceEngine: String,
+        planTier: String
+    )
+    fun autodub_analytics_track(
+        eventName: String,
+        paramsJson: String
+    )
 }
 
 data class SupportedLanguage(
@@ -197,5 +213,38 @@ object AutoDubCore {
             speechRate = o.optDouble("speechRate", fixedRate.toDouble()).toFloat(),
             recommendedVideoVolume = o.optDouble("recommendedVideoVolume", duckVolume.toDouble()).toFloat()
         ).takeIf { it.segmentIndex >= 0 }
+    }
+
+    fun analyticsInit(
+        storageDir: String,
+        platform: String,
+        appVersion: String,
+        targetLang: String,
+        voiceEngine: String
+    ) {
+        runCatching {
+            takeString(lib.autodub_analytics_init(storageDir, platform, appVersion, targetLang, voiceEngine))
+        }
+    }
+
+    fun analyticsSetUserProps(
+        targetLang: String = "",
+        voiceEngine: String = "",
+        planTier: String = ""
+    ) {
+        runCatching {
+            lib.autodub_analytics_set_user_props(targetLang, voiceEngine, planTier)
+        }
+    }
+
+    fun analyticsTrack(eventName: String, params: Map<String, Any?> = emptyMap()) {
+        runCatching {
+            val json = JSONObject().apply {
+                params.forEach { (k, v) ->
+                    if (v != null) put(k, v)
+                }
+            }.toString()
+            lib.autodub_analytics_track(eventName, json)
+        }
     }
 }

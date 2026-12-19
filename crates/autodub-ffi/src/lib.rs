@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use autodub_core::{
+    analytics::{parse_params_json, send_ga4_event, SharedAnalytics},
     calibrate_video_speech_rate, merge_cues, next_playback_directive_fixed, parse_caption_body,
     text_matches_language_script,
     youtube::{extract_video_id, fetch_youtube_captions, resolve_video_id_by_metadata},
@@ -13,10 +16,12 @@ use serde::Serialize;
 
 static TOKIO_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 static TRANSLATOR: OnceLock<FreeTranslator> = OnceLock::new();
+static ANALYTICS: OnceLock<SharedAnalytics> = OnceLock::new();
 
 fn rt() -> &'static tokio::runtime::Runtime {
     TOKIO_RT.get_or_init(|| {
-        tokio::runtime::Builder::new_current_thread()
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
             .enable_all()
             .build()
             .expect("tokio FFI runtime init")
@@ -263,6 +268,90 @@ pub unsafe extern "C" fn autodub_next_directive_json(
     match next_playback_directive_fixed(&segments, pos_ms, last_idx, fixed_rate, duck_volume) {
         Some(dir) => to_c_ptr(&serde_json::to_string(&dir).unwrap_or_default()),
         None => to_c_ptr(""),
+    }
+}
+
+/// Initializes persistent anonymous GA4 analytics inside `storage_dir`, updates user props,
+/// emits `app_launch`, and returns the persistent `client_id`. Caller must free with `autodub_free_string`.
+#[no_mangle]
+pub unsafe extern "C" fn autodub_analytics_init(
+    storage_dir: *const c_char,
+    platform: *const c_char,
+    app_version: *const c_char,
+    target_lang: *const c_char,
+    voice_engine: *const c_char,
+) -> *mut c_char {
+    let dir_str = cstr_to_string(storage_dir);
+    let dir = if dir_str.trim().is_empty() {
+        std::env::temp_dir().join("AutoDubTranslate")
+    } else {
+        PathBuf::from(dir_str)
+    };
+    let plat = cstr_to_string(platform);
+    let ver = cstr_to_string(app_version);
+    let lang = cstr_to_string(target_lang);
+    let voice = cstr_to_string(voice_engine);
+
+    let mut is_first_run = false;
+    let analytics = ANALYTICS.get_or_init(|| {
+        let (a, first) = SharedAnalytics::new(
+            &dir,
+            if plat.trim().is_empty() { "mobile" } else { plat.trim() },
+            if ver.trim().is_empty() { env!("CARGO_PKG_VERSION") } else { ver.trim() },
+        );
+        is_first_run = first;
+        a
+    });
+    analytics.update_user_props(
+        Some(lang.as_str()),
+        Some(voice.as_str()),
+        None,
+    );
+
+    if let Some(cfg) = analytics.snapshot() {
+        let mut params = BTreeMap::new();
+        params.insert("is_first_run".into(), serde_json::json!(is_first_run));
+        rt().spawn(async move {
+            let _ = send_ga4_event(&cfg, "app_launch", &params).await;
+        });
+    }
+
+    to_c_ptr(&analytics.client_id())
+}
+
+/// Updates analytics user properties (`target_lang`, `voice_engine`, `plan_tier`). Pass "" to keep unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn autodub_analytics_set_user_props(
+    target_lang: *const c_char,
+    voice_engine: *const c_char,
+    plan_tier: *const c_char,
+) {
+    if let Some(analytics) = ANALYTICS.get() {
+        let lang = cstr_to_string(target_lang);
+        let voice = cstr_to_string(voice_engine);
+        let plan = cstr_to_string(plan_tier);
+        analytics.update_user_props(Some(&lang), Some(&voice), Some(&plan));
+    }
+}
+
+/// Fires a non-blocking GA4 analytics event (`event_name` + optional JSON object `params_json`).
+#[no_mangle]
+pub unsafe extern "C" fn autodub_analytics_track(
+    event_name: *const c_char,
+    params_json: *const c_char,
+) {
+    let Some(analytics) = ANALYTICS.get() else {
+        return;
+    };
+    let name = cstr_to_string(event_name);
+    if name.trim().is_empty() {
+        return;
+    }
+    let params = parse_params_json(&cstr_to_string(params_json));
+    if let Some(cfg) = analytics.snapshot() {
+        rt().spawn(async move {
+            let _ = send_ga4_event(&cfg, &name, &params).await;
+        });
     }
 }
 

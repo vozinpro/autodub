@@ -111,6 +111,13 @@ object AutoDubEngine {
         )
 
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        AutoDubCore.analyticsInit(
+            storageDir = context.filesDir.absolutePath,
+            platform = "android",
+            appVersion = AutoDubCore.version(),
+            targetLang = prefs.targetLang,
+            voiceEngine = prefs.voicePref
+        )
         initTtsForPref(prefs.voicePref)
         startLoop()
     }
@@ -220,6 +227,12 @@ object AutoDubEngine {
             stopSpeaking()
             initTtsForPref(next.voicePref)
         }
+        if (prev.targetLang != next.targetLang || prev.voicePref != next.voicePref) {
+            AutoDubCore.analyticsSetUserProps(
+                targetLang = next.targetLang,
+                voiceEngine = next.voicePref
+            )
+        }
         if (!next.voiceEnabled || !next.autoDetectEnabled) {
             stopSpeaking()
         }
@@ -230,6 +243,7 @@ object AutoDubEngine {
 
     fun submitSharedYouTubeUrl(urlOrText: String) {
         val vid = AutoDubCore.extractVideoId(urlOrText) ?: return
+        AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "share_intent"))
         explicitUrlVideoId = vid
         explicitUrlTitleHint = _state.value.media.title.takeIf { it.isNotBlank() }
         session = null
@@ -525,6 +539,15 @@ object AutoDubEngine {
             session = loaded
             loadingKey = null
             if (!loaded.alreadyTargetLang) {
+                AutoDubCore.analyticsTrack(
+                    "dub_session_start",
+                    mapOf(
+                        "source_lang" to loaded.sourceLang,
+                        "target_lang" to loaded.targetLang,
+                        "voice_engine" to _state.value.prefs.voicePref,
+                        "segment_count" to loaded.segments.size
+                    )
+                )
                 ensureWindowTranslated(loaded, _state.value.media.positionMs)
             }
             refreshSnapshot()

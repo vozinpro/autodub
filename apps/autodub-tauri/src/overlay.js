@@ -95,6 +95,58 @@
     return `Selected: ${src}${r}`;
   }
 
+  function initStageLabels(uiLang, stage, voiceOn, snap) {
+    const l = (uiLang || 'en').toLowerCase();
+    const d = Number(snap?.translatedSegments || 0);
+    const t = Number(snap?.totalSegments || 0);
+    if (l.startsWith('vi')) {
+      if (stage === 'loading_sub') {
+        return {
+          pill: 'Đang lấy & dịch phụ đề...',
+          sub: voiceOn ? 'Đang chuẩn bị test giọng đọc...' : 'Đang đồng bộ phụ đề hiển thị...'
+        };
+      }
+      if (stage === 'preparing_voice') {
+        return {
+          pill: 'Đang chuẩn bị test giọng đọc...',
+          sub: t > 0 ? `Đã tải ${d}/${t} câu phụ đề — chờ lời thoại...` : 'Đang chờ câu thoại đầu tiên...'
+        };
+      }
+      if (stage === 'sub_waiting') {
+        return {
+          pill: '',
+          sub: t > 0 ? `Phụ đề sẵn sàng (${d}/${t} câu) — đang chờ lời thoại...` : 'Đang chờ phụ đề...'
+        };
+      }
+      return {
+        pill: '',
+        sub: 'Đang test giọng đọc tối ưu cho video...'
+      };
+    }
+    if (stage === 'loading_sub') {
+      return {
+        pill: 'Fetching & translating subtitles...',
+        sub: voiceOn ? 'Preparing voice test...' : 'Syncing subtitle display...'
+      };
+    }
+    if (stage === 'preparing_voice') {
+      return {
+        pill: 'Preparing voice test...',
+        sub: t > 0 ? `Subtitles ready (${d}/${t}) — waiting for speech...` : 'Waiting for first dialogue...'
+      };
+    }
+    if (stage === 'sub_waiting') {
+      return {
+        pill: '',
+        sub: t > 0 ? `Subtitles ready (${d}/${t}) — waiting for speech...` : 'Waiting for subtitles...'
+      };
+    }
+    return {
+      pill: '',
+      sub: 'Testing optimal voice for this video...'
+    };
+  }
+
   function applyOpacity(val, pillOnly = false) {
     cardOpacity = Math.min(1, Math.max(0, Number(val)));
     if (!els.overlayCard) return;
@@ -143,19 +195,26 @@
     }
 
     const active = Boolean(snap.config?.autoDetectEnabled) && !snap.alreadyTargetLang;
-    const isCalib = active && Boolean(snap.calibrating);
-    const isDecided = active && !isCalib && Boolean(snap.calibDecisionVisible);
-    const showPill = isCalib || isDecided;
+    const stage = active ? (snap.overlayStage || '') : '';
+    const isLoadingInit = stage === 'loading_sub' || stage === 'preparing_voice';
+    const isCalib = active && (Boolean(snap.calibrating) || stage === 'calibrating_voice');
+    const isDecided = active && !isCalib && !isLoadingInit && Boolean(snap.calibDecisionVisible);
     const hasSub = active && Boolean(snap.currentSegment && snap.currentSegment.textTranslated);
+    const pillOnly = isDecided && !hasSub;
 
     if (els.overlayCard) {
+      els.overlayCard.classList.toggle('loading-init', isLoadingInit);
       els.overlayCard.classList.toggle('calibrating', isCalib);
       els.overlayCard.classList.toggle('decided', isDecided);
-      els.overlayCard.classList.toggle('pill-only', showPill && !hasSub);
+      els.overlayCard.classList.toggle('pill-only', pillOnly);
     }
-    applyOpacity(rawOp, showPill && !hasSub);
+    applyOpacity(rawOp, pillOnly);
 
-    if (isCalib) {
+    const stageTxt = initStageLabels(snap.resolvedUiLang, stage, voiceOn, snap);
+    if (isLoadingInit) {
+      if (els.calibText) els.calibText.textContent = stageTxt.pill;
+      if (els.calibFill) els.calibFill.style.width = '';
+    } else if (isCalib) {
       const rem = Math.max(1, Number(snap.calibrationRemainingSecs || 1));
       if (els.calibText) els.calibText.textContent = calibLabel(snap.resolvedUiLang, rem);
       if (els.calibFill) {
@@ -169,9 +228,15 @@
     }
 
     if (hasSub) {
+      els.subTr.classList.remove('sub-status');
       els.subTr.textContent = snap.currentSegment.textTranslated;
       els.subSrc.textContent = snap.currentSegment.textSrc || '';
+    } else if (isLoadingInit || isCalib || stage === 'sub_waiting') {
+      els.subTr.classList.add('sub-status');
+      els.subTr.textContent = stageTxt.sub;
+      els.subSrc.textContent = snap.activeTitle || snap.browser?.smtcTitle || '';
     } else {
+      els.subTr.classList.remove('sub-status');
       els.subTr.textContent = '';
       els.subSrc.textContent = '';
     }

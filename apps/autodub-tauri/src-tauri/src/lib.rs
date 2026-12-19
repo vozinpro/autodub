@@ -349,6 +349,7 @@ pub struct AutoDubStatusSnapshot {
     pub calibration_remaining_secs: u8,
     pub calibration_progress: f32,
     pub calib_decision_visible: bool,
+    pub overlay_stage: String,
     pub selected_voice_source: String,
     pub active_voice_label: String,
     pub hotkey_registered: bool,
@@ -638,6 +639,31 @@ impl AppSharedState {
         let calib_decision_visible = is_translated_active
             && !calibrating
             && calib_locked_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
+        let has_current_translated = current_segment
+            .as_ref()
+            .is_some_and(|s| s.text_translated.as_ref().is_some_and(|t| !t.is_empty()));
+        let overlay_stage = if !rt.config.auto_detect_enabled || already_target_lang {
+            ""
+        } else if rt.failed_video_cooldown.is_none()
+            && (rt.loading_video_key.is_some()
+                || (rt.active.is_none()
+                    && (rt.browser.video_id.is_some() || rt.browser.smtc_title.is_some())))
+        {
+            "loading_sub"
+        } else if calibrating {
+            "calibrating_voice"
+        } else if is_translated_active && !rate_locked && calib_started.is_none() {
+            "preparing_voice"
+        } else if calib_decision_visible {
+            "decided_voice"
+        } else if has_current_translated {
+            "sub_ready"
+        } else if rt.active.as_ref().is_some_and(|a| !a.already_target_lang) {
+            "sub_waiting"
+        } else {
+            ""
+        }
+        .to_string();
         let selected_voice_source = self
             .tts
             .selected_voice_summary(&rt.config.voice_pref, &rt.config.target_lang)
@@ -688,6 +714,7 @@ impl AppSharedState {
             calibration_remaining_secs,
             calibration_progress,
             calib_decision_visible,
+            overlay_stage,
             selected_voice_source,
             active_voice_label,
             hotkey_registered,
@@ -721,9 +748,14 @@ fn should_show_overlay(rt: &DaemonRuntime) -> bool {
     } else {
         rt.browser.audio_active
     };
-    let has_yt_caption = (rt.active.is_some() || rt.loading_video_key.is_some())
-        && rt.failed_video_cooldown.is_none();
-    if has_yt_caption {
+    let on_screen_playing =
+        rt.browser.on_current_desktop && rt.browser.video_visible && playing_now;
+    let has_yt_target = rt.active.is_some()
+        || rt.loading_video_key.is_some()
+        || rt.browser.video_id.is_some()
+        || rt.browser.smtc_title.is_some();
+
+    if has_yt_target && rt.failed_video_cooldown.is_none() {
         if rt.active.as_ref().is_some_and(|a| a.already_target_lang) {
             return false;
         }
@@ -735,21 +767,30 @@ fn should_show_overlay(rt: &DaemonRuntime) -> bool {
                     && s.text_translated.as_ref().is_some_and(|t| !t.is_empty())
             })
         });
-        let is_calibrating = rt.config.voice_enabled
+        let loading_or_starting = rt.loading_video_key.is_some() || rt.active.is_none();
+        let pre_first_cue = rt.active.as_ref().is_some_and(|a| {
+            a.segments
+                .first()
+                .is_some_and(|first| pos <= first.start_ms + 1500)
+        });
+        let awaiting_voice_ready = rt.config.voice_enabled
             && rt
                 .active
                 .as_ref()
-                .is_some_and(|a| !a.already_target_lang && !a.rate_locked && a.calib_start_at.is_some());
+                .is_some_and(|a| !a.already_target_lang && !a.rate_locked);
         let show_decision = rt.config.voice_enabled
             && rt.active.as_ref().is_some_and(|a| {
                 !a.already_target_lang
                     && a.rate_locked
-                    && a.calib_locked_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+                    && a.calib_locked_at
+                        .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
             });
-        return rt.browser.on_current_desktop
-            && rt.browser.video_visible
-            && playing_now
-            && (has_sub_now || is_calibrating || show_decision);
+        return on_screen_playing
+            && (loading_or_starting
+                || pre_first_cue
+                || has_sub_now
+                || awaiting_voice_ready
+                || show_decision);
     }
     if rt.config.loopback_fallback_enabled {
         let fresh_stt = rt
@@ -2907,5 +2948,22 @@ mod tests {
         assert_eq!(fh, 175);
         assert_eq!(fx, 1920 / 2 - 875 / 2);
         assert_eq!(fy, 1200 - 175 - 68);
+    }
+
+    #[test]
+    fn shows_overlay_immediately_while_fetching_sub_and_preparing_voice() {
+        let mut rt = DaemonRuntime::from_persisted(PersistedSettings::default());
+        rt.config.auto_detect_enabled = true;
+        rt.config.show_subtitle_overlay = true;
+        rt.browser.on_current_desktop = true;
+        rt.browser.video_visible = true;
+        rt.browser.smtc_present = true;
+        rt.browser.is_playing = true;
+        rt.loading_video_key = Some("abc123:vi".into());
+        assert!(should_show_overlay(&rt));
+
+        // Hidden when video itself is occluded or minimized.
+        rt.browser.video_visible = false;
+        assert!(!should_show_overlay(&rt));
     }
 }

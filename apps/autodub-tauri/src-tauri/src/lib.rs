@@ -1938,6 +1938,100 @@ fn start_stt_loopback_worker(
     });
 }
 
+const AUTO_UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(20 * 60);
+
+fn can_apply_auto_update_now(rt: &DaemonRuntime) -> bool {
+    !rt.browser.is_playing && !rt.is_speaking && !rt.update_installing
+}
+
+// Silent background update check (8s after launch, then every 20 minutes).
+// Downloads SHA-256 verified binary and silently applies + restarts when idle.
+fn spawn_auto_updater_loop(app_upd: AppHandle, shared_upd: AppSharedState) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        loop {
+            let already_installing = shared_upd
+                .runtime
+                .lock()
+                .map(|rt| rt.update_installing)
+                .unwrap_or(false);
+            if !already_installing {
+                let manifest_url = updater::default_update_manifest_url();
+                match updater::check_for_update(&manifest_url).await {
+                    Ok(Some(avail)) => {
+                        log_daemon_line(&format!(
+                            "auto-updater detected newer version v{}",
+                            avail.version
+                        ));
+                        if let Ok(mut rt) = shared_upd.runtime.lock() {
+                            rt.update_available = Some(avail.clone());
+                            rt.update_status = Some("downloading".into());
+                        }
+                        let _ = app_upd.emit("autodub-status", shared_upd.snapshot());
+
+                        match updater::download_verified_binary(&avail).await {
+                            Ok(staged) => {
+                                loop {
+                                    let ready = shared_upd
+                                        .runtime
+                                        .lock()
+                                        .map(|rt| can_apply_auto_update_now(&rt))
+                                        .unwrap_or(false);
+                                    if ready {
+                                        break;
+                                    }
+                                    tokio::time::sleep(Duration::from_secs(15)).await;
+                                }
+                                if let Ok(mut rt) = shared_upd.runtime.lock() {
+                                    rt.update_installing = true;
+                                    rt.update_status = Some("restarting".into());
+                                }
+                                shared_upd.persist_now();
+                                shared_upd.track_event(
+                                    "feature_used",
+                                    BTreeMap::from([(
+                                        "feature_name".to_string(),
+                                        serde_json::json!("auto_update_apply"),
+                                    )]),
+                                );
+                                let _ = app_upd.emit("autodub-status", shared_upd.snapshot());
+                                if let Err(err) = updater::spawn_windows_self_replace_and_restart(&staged) {
+                                    log_daemon_line(&format!("auto-update apply failed: {err}"));
+                                    if let Ok(mut rt) = shared_upd.runtime.lock() {
+                                        rt.update_installing = false;
+                                        rt.update_status = Some(format!("err:{err}"));
+                                    }
+                                } else {
+                                    shared_upd.loopback.stop();
+                                    shared_upd.local_llm.shutdown();
+                                    shared_upd.tts.shutdown();
+                                    set_browser_ducking(1.0);
+                                    if let Ok(mut guard) = shared_upd.instance_guard.lock() {
+                                        guard.take();
+                                    }
+                                    app_upd.exit(0);
+                                    return;
+                                }
+                            }
+                            Err(err) => {
+                                log_daemon_line(&format!("auto-update download failed: {err}"));
+                                if let Ok(mut rt) = shared_upd.runtime.lock() {
+                                    rt.update_status = None;
+                                }
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        log_daemon_line(&format!("auto-update check failed: {err}"));
+                    }
+                }
+            }
+            tokio::time::sleep(AUTO_UPDATE_CHECK_INTERVAL).await;
+        }
+    });
+}
+
 fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
     tauri::async_runtime::spawn(async move {
         log_daemon_line("background daemon started (YouTube focus mode)");
@@ -2022,19 +2116,7 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
             send_tray_toast(texts.toast_ready_title, texts.toast_ready_body);
         });
 
-        // Silent background update check 8s after launch (only alerts user when newer version exists)
-        let app_upd = app.clone();
-        let shared_upd = shared.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(8)).await;
-            let manifest_url = updater::default_update_manifest_url();
-            if let Ok(Some(avail)) = updater::check_for_update(&manifest_url).await {
-                if let Ok(mut rt) = shared_upd.runtime.lock() {
-                    rt.update_available = Some(avail);
-                }
-                let _ = app_upd.emit("autodub-status", shared_upd.snapshot());
-            }
-        });
+        spawn_auto_updater_loop(app.clone(), shared.clone());
 
         let mut ticker = tokio::time::interval(Duration::from_millis(150));
         let mut last_emit = Instant::now();
@@ -3055,5 +3137,20 @@ mod tests {
         // Hidden when video itself is occluded or minimized.
         rt.browser.video_visible = false;
         assert!(!should_show_overlay(&rt));
+    }
+
+    #[test]
+    fn auto_updater_waits_when_playing_or_speaking_and_checks_every_20_mins() {
+        assert_eq!(AUTO_UPDATE_CHECK_INTERVAL, Duration::from_secs(1200));
+        let mut rt = DaemonRuntime::from_persisted(PersistedSettings::default());
+        assert!(can_apply_auto_update_now(&rt));
+        rt.browser.is_playing = true;
+        assert!(!can_apply_auto_update_now(&rt));
+        rt.browser.is_playing = false;
+        rt.is_speaking = true;
+        assert!(!can_apply_auto_update_now(&rt));
+        rt.is_speaking = false;
+        rt.update_installing = true;
+        assert!(!can_apply_auto_update_now(&rt));
     }
 }

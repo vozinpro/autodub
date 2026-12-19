@@ -33,7 +33,22 @@ data class LocalizedStrings(
     val voiceLabel: String,
     val subOverlayLabel: String,
     val checkUpdate: String,
-    val supportPaypal: String
+    val supportPaypal: String,
+    val wizardTitle: String,
+    val wizardSubtitle: String,
+    val wizardProgress: String,
+    val wizardStep1Title: String,
+    val wizardStep1Desc: String,
+    val wizardStep1Btn: String,
+    val wizardStep2Title: String,
+    val wizardStep2Desc: String,
+    val wizardStep2Btn: String,
+    val wizardStep3Title: String,
+    val wizardStep3Desc: String,
+    val wizardStep3Tip: String,
+    val wizardStep3Btn: String,
+    val wizardAppInfoBtn: String,
+    val wizardFinishBtn: String
 )
 
 object PrefsStore {
@@ -75,7 +90,22 @@ object PrefsStore {
                 voiceLabel = "Thuyết minh",
                 subOverlayLabel = "Hiện phụ đề nổi",
                 checkUpdate = "Kiểm tra cập nhật",
-                supportPaypal = "Ủng hộ qua PayPal · admin@d3s.one"
+                supportPaypal = "Ủng hộ qua PayPal · admin@d3s.one",
+                wizardTitle = "Thiết lập quyền bắt buộc",
+                wizardSubtitle = "Cấp đủ 3 quyền dưới đây để Auto Dub tự động nhận diện YouTube và hiển thị phụ đề nổi.",
+                wizardProgress = "Đã cấp %d/3 quyền bắt buộc",
+                wizardStep1Title = "1. Thông báo hoạt động nền",
+                wizardStep1Desc = "Giữ dịch vụ dịch và đọc thuyết minh không bị hệ thống ngắt khi mở YouTube.",
+                wizardStep1Btn = "Cho phép thông báo",
+                wizardStep2Title = "2. Hiển thị phụ đề trên ứng dụng khác",
+                wizardStep2Desc = "Vẽ hộp phụ đề nổi trong suốt trực tiếp phía trên video YouTube.",
+                wizardStep2Btn = "Cấp quyền Overlay",
+                wizardStep3Title = "3. Tự động phát hiện YouTube Play/Pause",
+                wizardStep3Desc = "Nhận biết khi bạn mở, phát, tạm dừng hoặc tua video trong app YouTube.",
+                wizardStep3Tip = "Mẹo Samsung/Android 14+: Nếu mục Auto Dub Translate bị mờ (Cài đặt bị hạn chế), bấm 'Mở Thông tin ứng dụng' → biểu tượng ⋮ góc trên phải → 'Cho phép cài đặt bị hạn chế'.",
+                wizardStep3Btn = "Bật đọc Media (Truy cập thông báo)",
+                wizardAppInfoBtn = "Mở Thông tin ứng dụng (nếu bị khóa)",
+                wizardFinishBtn = "Hoàn tất & Bắt đầu sử dụng"
             )
             "ja" -> LocalizedStrings(
                 readyNotification = "Auto Dub の準備が整いました。YouTube を開いて体験してください！",
@@ -97,7 +127,22 @@ object PrefsStore {
                 voiceLabel = "音声吹き替え",
                 subOverlayLabel = "字幕オーバーレイ",
                 checkUpdate = "アップデート確認",
-                supportPaypal = "PayPal で支援 · admin@d3s.one"
+                supportPaypal = "PayPal で支援 · admin@d3s.one",
+                wizardTitle = "初期権限のセットアップ",
+                wizardSubtitle = "YouTube の自動検出と字幕オーバーレイを使用するため、次の3つの権限を許可してください。",
+                wizardProgress = "必須権限 %d/3 許可済み",
+                wizardStep1Title = "1. バックグラウンド通知",
+                wizardStep1Desc = "YouTube 視聴中も翻訳・音声サービスを安定して維持します。",
+                wizardStep1Btn = "通知を許可",
+                wizardStep2Title = "2. 他のアプリの上に重ねて表示",
+                wizardStep2Desc = "YouTube 動画の上に透過の字幕オーバーレイを表示します。",
+                wizardStep2Btn = "オーバーレイを許可",
+                wizardStep3Title = "3. YouTube 再生状態の自動検出",
+                wizardStep3Desc = "YouTube アプリの再生・一時停止・シークを自動検出します。",
+                wizardStep3Tip = "Android 14+ ヒント: 制限付き設定でグレー表示される場合は「アプリ情報」→ 右上 ⋮ →「制限付き設定を許可」を有効にしてください。",
+                wizardStep3Btn = "メディア検出を有効化",
+                wizardAppInfoBtn = "アプリ情報を開く",
+                wizardFinishBtn = "完了して開始"
             )
             else -> LocalizedStrings(
                 readyNotification = "Auto Dub is ready — open YouTube to experience it!",
@@ -119,7 +164,22 @@ object PrefsStore {
                 voiceLabel = "Dubbed Voice",
                 subOverlayLabel = "Floating Subtitles",
                 checkUpdate = "Check for Updates",
-                supportPaypal = "Support via PayPal · admin@d3s.one"
+                supportPaypal = "Support via PayPal · admin@d3s.one",
+                wizardTitle = "Required Permission Setup",
+                wizardSubtitle = "Grant all 3 permissions below so Auto Dub can auto-detect YouTube and display floating subtitles.",
+                wizardProgress = "%d of 3 required permissions granted",
+                wizardStep1Title = "1. Background Notifications",
+                wizardStep1Desc = "Keeps subtitle syncing and dubbed narration active while watching YouTube.",
+                wizardStep1Btn = "Allow Notifications",
+                wizardStep2Title = "2. Display Over Other Apps",
+                wizardStep2Desc = "Draws the transparent floating subtitle bar directly over the YouTube player.",
+                wizardStep2Btn = "Grant Overlay Permission",
+                wizardStep3Title = "3. Auto-Detect YouTube Play / Pause",
+                wizardStep3Desc = "Detects when you play, pause, or seek videos inside the YouTube app automatically.",
+                wizardStep3Tip = "Android 14+ tip: If Auto Dub Translate is grayed out under Restricted Settings, tap 'Open App Info' → top-right ⋮ menu → 'Allow restricted settings'.",
+                wizardStep3Btn = "Enable Notification Access",
+                wizardAppInfoBtn = "Open App Info (if locked)",
+                wizardFinishBtn = "Finish & Start Using Auto Dub"
             )
         }
     }

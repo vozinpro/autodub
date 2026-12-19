@@ -212,11 +212,13 @@ object AutoDubEngine {
                 val elapsed = (now - lastTickAt).coerceIn(0L, 1000L)
                 lastTickAt = now
 
-                val media = if (MediaTracker.isListenerEnabled(ctx)) {
-                    MediaTracker.poll(ctx)
-                } else {
-                    ActiveMediaSnapshot()
+                if (!MediaTracker.hasAllRequiredPermissions(ctx)) {
+                    stopSpeaking()
+                    _state.value = _state.value.copy(showOverlayNow = false)
+                    continue
                 }
+
+                val media = MediaTracker.poll(ctx)
 
                 if (media.positionMs > 0L) {
                     if (abs(media.positionMs - lastPosMs) > 2500L) {

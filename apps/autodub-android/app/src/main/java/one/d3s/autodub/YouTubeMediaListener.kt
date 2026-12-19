@@ -1,15 +1,20 @@
 package one.d3s.autodub
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.SystemClock
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,9 +44,26 @@ object MediaTracker {
     private val _media = MutableStateFlow(ActiveMediaSnapshot())
     val media: StateFlow<ActiveMediaSnapshot> = _media.asStateFlow()
 
+    fun isNotificationGranted(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    fun isOverlayGranted(context: Context): Boolean = Settings.canDrawOverlays(context)
+
     fun isListenerEnabled(context: Context): Boolean {
         return NotificationManagerCompat.getEnabledListenerPackages(context)
             .contains(context.packageName)
+    }
+
+    fun hasAllRequiredPermissions(context: Context): Boolean {
+        return isNotificationGranted(context) &&
+            isOverlayGranted(context) &&
+            isListenerEnabled(context)
     }
 
     fun poll(context: Context): ActiveMediaSnapshot {

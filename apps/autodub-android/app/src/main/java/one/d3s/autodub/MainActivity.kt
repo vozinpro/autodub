@@ -2,14 +2,15 @@ package one.d3s.autodub
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,8 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -41,38 +45,37 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import one.d3s.autodub.ffi.AutoDubCore
 import java.util.Locale
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
+    private var refreshPermsSignal by mutableStateOf(0)
+
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
-        SubtitleOverlayService.start(this)
+        refreshPermsSignal++
+        if (MediaTracker.hasAllRequiredPermissions(this)) {
+            SubtitleOverlayService.start(this)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AutoDubEngine.init(applicationContext)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
+        if (MediaTracker.hasAllRequiredPermissions(this)) {
             SubtitleOverlayService.start(this)
         }
 
@@ -80,14 +83,33 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val state by AutoDubEngine.state.collectAsState()
-            var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
-            var mediaListenerEnabled by remember { mutableStateOf(MediaTracker.isListenerEnabled(this)) }
+            val signal = refreshPermsSignal
+            var notifGranted by remember(signal) {
+                mutableStateOf(MediaTracker.isNotificationGranted(this))
+            }
+            var canDrawOverlays by remember(signal) {
+                mutableStateOf(MediaTracker.isOverlayGranted(this))
+            }
+            var mediaListenerEnabled by remember(signal) {
+                mutableStateOf(MediaTracker.isListenerEnabled(this))
+            }
+            val allGranted = notifGranted && canDrawOverlays && mediaListenerEnabled
+            var wizardPassed by remember { mutableStateOf(allGranted) }
+            var notifPromptedOnce by remember { mutableStateOf(false) }
+            if (!allGranted) {
+                wizardPassed = false
+            }
+
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val obs = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
-                        canDrawOverlays = Settings.canDrawOverlays(this@MainActivity)
+                        notifGranted = MediaTracker.isNotificationGranted(this@MainActivity)
+                        canDrawOverlays = MediaTracker.isOverlayGranted(this@MainActivity)
                         mediaListenerEnabled = MediaTracker.isListenerEnabled(this@MainActivity)
+                        if (notifGranted && canDrawOverlays && mediaListenerEnabled) {
+                            SubtitleOverlayService.start(this@MainActivity)
+                        }
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(obs)
@@ -102,39 +124,91 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color(0xFF0C0E12)) {
-                    AutoDubScreen(
-                        state = state,
-                        canDrawOverlays = canDrawOverlays,
-                        mediaListenerEnabled = mediaListenerEnabled,
-                        onGrantOverlay = {
-                            startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:$packageName")
+                    if (!wizardPassed || !allGranted) {
+                        PermissionWizardScreen(
+                            notifGranted = notifGranted,
+                            overlayGranted = canDrawOverlays,
+                            mediaGranted = mediaListenerEnabled,
+                            onRequestNotif = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    (!notifPromptedOnce || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+                                ) {
+                                    notifPromptedOnce = true
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    startActivity(
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                        }
+                                    )
+                                }
+                            },
+                            onRequestOverlay = {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:$packageName")
+                                    )
                                 )
-                            )
-                        },
-                        onGrantMediaListener = {
-                            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        },
-                        onOpenYoutube = {
-                            val yt = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
-                                ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com"))
-                            startActivity(yt)
-                        },
-                        onOpenDonate = {
-                            val url = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD"
-                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        },
-                        onOpenReleases = {
-                            startActivity(
-                                Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/vozinpro/autodub/releases/latest")
+                            },
+                            onRequestMedia = {
+                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            },
+                            onOpenAppInfo = {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:$packageName")
+                                    )
                                 )
-                            )
-                        }
-                    )
+                            },
+                            onFinish = {
+                                if (MediaTracker.hasAllRequiredPermissions(this@MainActivity)) {
+                                    SubtitleOverlayService.start(this@MainActivity)
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        PrefsStore.strings().readyNotification,
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    wizardPassed = true
+                                }
+                            }
+                        )
+                    } else {
+                        AutoDubScreen(
+                            state = state,
+                            canDrawOverlays = canDrawOverlays,
+                            mediaListenerEnabled = mediaListenerEnabled,
+                            onGrantOverlay = {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:$packageName")
+                                    )
+                                )
+                            },
+                            onGrantMediaListener = {
+                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            },
+                            onOpenYoutube = {
+                                val yt = packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+                                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com"))
+                                startActivity(yt)
+                            },
+                            onOpenDonate = {
+                                val url = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD"
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            },
+                            onOpenReleases = {
+                                startActivity(
+                                    Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("https://github.com/vozinpro/autodub/releases/latest")
+                                    )
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -149,7 +223,198 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
             AutoDubEngine.submitSharedYouTubeUrl(sharedText)
-            SubtitleOverlayService.start(this)
+            if (MediaTracker.hasAllRequiredPermissions(this)) {
+                SubtitleOverlayService.start(this)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionWizardScreen(
+    notifGranted: Boolean,
+    overlayGranted: Boolean,
+    mediaGranted: Boolean,
+    onRequestNotif: () -> Unit,
+    onRequestOverlay: () -> Unit,
+    onRequestMedia: () -> Unit,
+    onOpenAppInfo: () -> Unit,
+    onFinish: () -> Unit
+) {
+    val s = PrefsStore.strings()
+    val scroll = rememberScrollState()
+    val grantedCount = listOf(notifGranted, overlayGranted, mediaGranted).count { it }
+    val allGranted = grantedCount == 3
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scroll)
+            .padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = s.wizardTitle,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White
+        )
+        Text(
+            text = s.wizardSubtitle,
+            fontSize = 13.sp,
+            color = Color(0xFF9CA3AF)
+        )
+        Text(
+            text = String.format(Locale.US, s.wizardProgress, grantedCount),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (allGranted) Color(0xFF30D158) else Color(0xFF86EFAC)
+        )
+        LinearProgressIndicator(
+            progress = { grantedCount / 3f },
+            modifier = Modifier.fillMaxWidth().height(6.dp),
+            color = Color(0xFF30D158),
+            trackColor = Color(0xFF1F242D)
+        )
+
+        WizardStepCard(
+            title = s.wizardStep1Title,
+            description = s.wizardStep1Desc,
+            granted = notifGranted,
+            active = !notifGranted,
+            buttonLabel = s.wizardStep1Btn,
+            grantedLabel = s.permGranted,
+            onAction = onRequestNotif
+        )
+
+        WizardStepCard(
+            title = s.wizardStep2Title,
+            description = s.wizardStep2Desc,
+            granted = overlayGranted,
+            active = notifGranted && !overlayGranted,
+            buttonLabel = s.wizardStep2Btn,
+            grantedLabel = s.permGranted,
+            onAction = onRequestOverlay
+        )
+
+        WizardStepCard(
+            title = s.wizardStep3Title,
+            description = s.wizardStep3Desc,
+            tip = if (!mediaGranted) s.wizardStep3Tip else null,
+            granted = mediaGranted,
+            active = notifGranted && overlayGranted && !mediaGranted,
+            buttonLabel = s.wizardStep3Btn,
+            secondaryLabel = if (!mediaGranted) s.wizardAppInfoBtn else null,
+            grantedLabel = s.permGranted,
+            onAction = onRequestMedia,
+            onSecondary = onOpenAppInfo
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Button(
+            onClick = onFinish,
+            enabled = allGranted,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFF30D158),
+                disabledContainerColor = Color(0xFF1F242D)
+            )
+        ) {
+            Text(
+                text = s.wizardFinishBtn,
+                color = if (allGranted) Color.Black else Color(0xFF6B7280),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun WizardStepCard(
+    title: String,
+    description: String,
+    tip: String? = null,
+    granted: Boolean,
+    active: Boolean,
+    buttonLabel: String,
+    secondaryLabel: String? = null,
+    grantedLabel: String,
+    onAction: () -> Unit,
+    onSecondary: (() -> Unit)? = null
+) {
+    val borderColor = when {
+        granted -> Color(0xFF30D158)
+        active -> Color(0xFF60A5FA)
+        else -> Color(0xFF262B36)
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF151921)),
+        border = BorderStroke(if (active || granted) 1.5.dp else 1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                )
+                if (granted) {
+                    Text(
+                        text = "✓ $grantedLabel",
+                        color = Color(0xFF30D158),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Text(
+                text = description,
+                color = Color(0xFFD1D5DB),
+                fontSize = 13.sp
+            )
+            if (!tip.isNullOrBlank()) {
+                Text(
+                    text = tip,
+                    color = Color(0xFFFBBF24),
+                    fontSize = 12.sp
+                )
+            }
+            if (!granted) {
+                Button(
+                    onClick = onAction,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (active) Color(0xFF30D158) else Color(0xFF262B36)
+                    )
+                ) {
+                    Text(
+                        text = buttonLabel,
+                        color = if (active) Color.Black else Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (!secondaryLabel.isNullOrBlank() && onSecondary != null) {
+                    OutlinedButton(
+                        onClick = onSecondary,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(text = secondaryLabel, color = Color(0xFFD1D5DB), fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 }

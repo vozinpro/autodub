@@ -361,7 +361,7 @@ class SubtitleOverlayService : Service() {
         val mgr = getSystemService(NotificationManager::class.java)
         mgr.notify(NOTIF_ID, buildNotification(st.statusPhase))
 
-        if (!st.showOverlayNow || !Settings.canDrawOverlays(this)) {
+        if (!st.showOverlayNow || !MediaTracker.hasAllRequiredPermissions(this)) {
             overlayRoot?.visibility = View.GONE
             return
         }

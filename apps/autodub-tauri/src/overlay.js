@@ -112,6 +112,12 @@
           sub: t > 0 ? `Đã tải ${d}/${t} câu phụ đề — chờ lời thoại...` : 'Đang chờ câu thoại đầu tiên...'
         };
       }
+      if (stage === 'translating_sub') {
+        return {
+          pill: 'Đang dịch phụ đề...',
+          sub: 'Đang dịch câu hiện tại...'
+        };
+      }
       if (stage === 'sub_waiting') {
         return {
           pill: '',
@@ -133,6 +139,12 @@
       return {
         pill: 'Preparing voice test...',
         sub: t > 0 ? `Subtitles ready (${d}/${t}) — waiting for speech...` : 'Waiting for first dialogue...'
+      };
+    }
+    if (stage === 'translating_sub') {
+      return {
+        pill: 'Translating subtitles...',
+        sub: 'Translating current line...'
       };
     }
     if (stage === 'sub_waiting') {
@@ -196,11 +208,12 @@
 
     const active = Boolean(snap.config?.autoDetectEnabled) && !snap.alreadyTargetLang;
     const stage = active ? (snap.overlayStage || '') : '';
-    const isLoadingInit = stage === 'loading_sub' || stage === 'preparing_voice';
+    const isLoadingInit = stage === 'loading_sub' || stage === 'preparing_voice' || stage === 'translating_sub';
     const isCalib = active && (Boolean(snap.calibrating) || stage === 'calibrating_voice');
     const isDecided = active && !isCalib && !isLoadingInit && Boolean(snap.calibDecisionVisible);
     const hasSub = active && Boolean(snap.currentSegment && snap.currentSegment.textTranslated);
-    const pillOnly = isDecided && !hasSub;
+    const hasSrcOnly = active && !hasSub && Boolean(snap.currentSegment && snap.currentSegment.textSrc);
+    const pillOnly = isDecided && !hasSub && !hasSrcOnly;
 
     if (els.overlayCard) {
       els.overlayCard.classList.toggle('loading-init', isLoadingInit);
@@ -208,7 +221,8 @@
       els.overlayCard.classList.toggle('decided', isDecided);
       els.overlayCard.classList.toggle('pill-only', pillOnly);
     }
-    applyOpacity(rawOp, pillOnly);
+    const effectiveOp = isLoadingInit ? Math.max(rawOp, 0.72) : rawOp;
+    applyOpacity(effectiveOp, pillOnly);
 
     const stageTxt = initStageLabels(snap.resolvedUiLang, stage, voiceOn, snap);
     if (isLoadingInit) {
@@ -230,6 +244,10 @@
     if (hasSub) {
       els.subTr.classList.remove('sub-status');
       els.subTr.textContent = snap.currentSegment.textTranslated;
+      els.subSrc.textContent = snap.currentSegment.textSrc || '';
+    } else if (hasSrcOnly) {
+      els.subTr.classList.add('sub-status');
+      els.subTr.textContent = stageTxt.sub;
       els.subSrc.textContent = snap.currentSegment.textSrc || '';
     } else if (isLoadingInit || isCalib || stage === 'sub_waiting') {
       els.subTr.classList.add('sub-status');
@@ -263,6 +281,11 @@
     if (listen) {
       await listen('autodub-status', (ev) => renderSnapshot(ev.payload));
     }
+    document.addEventListener('visibilitychange', async () => {
+      if (document.visibilityState === 'visible' && invoke) {
+        renderSnapshot(await invoke('get_auto_status'));
+      }
+    });
   }
 
   for (const ctrl of [els.btnOverlayVoice, els.overlayVoiceSelect, els.overlayLangSelect]) {

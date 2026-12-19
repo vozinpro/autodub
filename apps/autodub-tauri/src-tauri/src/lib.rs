@@ -589,6 +589,14 @@ impl AppSharedState {
                         .iter()
                         .find(|s| pos >= s.start_ms && pos <= s.end_ms + 350)
                         .cloned()
+                        .or_else(|| {
+                            // Bridge brief <= 2.5s gaps between sentences so subtitles never flicker out.
+                            a.segments
+                                .iter()
+                                .rev()
+                                .find(|s| pos > s.end_ms + 350 && pos <= s.end_ms + 2500)
+                                .cloned()
+                        })
                 };
                 (
                     Some(a.video_id.clone()),
@@ -642,6 +650,9 @@ impl AppSharedState {
         let has_current_translated = current_segment
             .as_ref()
             .is_some_and(|s| s.text_translated.as_ref().is_some_and(|t| !t.is_empty()));
+        let has_current_src = current_segment
+            .as_ref()
+            .is_some_and(|s| !s.text_src.trim().is_empty());
         let overlay_stage = if !rt.config.auto_detect_enabled || already_target_lang {
             ""
         } else if rt.failed_video_cooldown.is_none()
@@ -658,6 +669,8 @@ impl AppSharedState {
             "decided_voice"
         } else if has_current_translated {
             "sub_ready"
+        } else if has_current_src {
+            "translating_sub"
         } else if rt.active.as_ref().is_some_and(|a| !a.already_target_lang) {
             "sub_waiting"
         } else {
@@ -761,11 +774,9 @@ fn should_show_overlay(rt: &DaemonRuntime) -> bool {
         }
         let pos = effective_pos_ms(rt);
         let has_sub_now = rt.active.as_ref().is_some_and(|a| {
-            a.segments.iter().any(|s| {
-                pos >= s.start_ms
-                    && pos <= s.end_ms + 350
-                    && s.text_translated.as_ref().is_some_and(|t| !t.is_empty())
-            })
+            a.segments
+                .iter()
+                .any(|s| pos >= s.start_ms && pos <= s.end_ms + 2500)
         });
         let loading_or_starting = rt.loading_video_key.is_some() || rt.active.is_none();
         let pre_first_cue = rt.active.as_ref().is_some_and(|a| {
@@ -938,7 +949,13 @@ fn sync_overlay_visibility(app: &AppHandle, shared: &AppSharedState) {
     }
     if let Some(overlay) = app.get_webview_window("overlay") {
         if show {
+            #[cfg(target_os = "windows")]
+            if let Ok(hwnd) = overlay.hwnd() {
+                autodub_native::sync_overlay_to_active_browser_desktop(hwnd.0 as isize);
+            }
             let _ = overlay.show();
+            let _ = overlay.set_always_on_top(true);
+            let _ = app.emit("autodub-status", shared.snapshot());
         } else {
             let _ = overlay.hide();
         }

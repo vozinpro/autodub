@@ -78,6 +78,7 @@ enum MonitorCmd {
     DetectFast(mpsc::SyncSender<DetectedBrowserMedia>),
     SetDucking(f32, mpsc::SyncSender<()>),
     RestoreWorkerVolume(mpsc::SyncSender<()>),
+    SyncOverlayDesktop(isize, mpsc::SyncSender<()>),
 }
 
 struct PersistentComCaches {
@@ -165,6 +166,35 @@ impl PersistentComCaches {
         }
         true
     }
+
+    fn sync_overlay_desktop(&mut self, overlay_hwnd: HWND) {
+        if overlay_hwnd.0.is_null() {
+            return;
+        }
+        let target_hwnd = HWND(LAST_YOUTUBE_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void);
+        if target_hwnd.0.is_null() {
+            return;
+        }
+        if self.vdm.is_none() {
+            self.vdm = unsafe {
+                CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL)
+            }
+            .ok();
+        }
+        let Some(ref vdm) = self.vdm else {
+            return;
+        };
+        unsafe {
+            if let (Ok(target_did), Ok(ov_did)) = (
+                vdm.GetWindowDesktopId(target_hwnd),
+                vdm.GetWindowDesktopId(overlay_hwnd),
+            ) {
+                if target_did != GUID::zeroed() && target_did != ov_did {
+                    let _ = vdm.MoveWindowToDesktop(overlay_hwnd, &target_did);
+                }
+            }
+        }
+    }
 }
 
 fn monitor_tx() -> &'static mpsc::SyncSender<MonitorCmd> {
@@ -195,6 +225,11 @@ fn monitor_tx() -> &'static mpsc::SyncSender<MonitorCmd> {
                         MonitorCmd::RestoreWorkerVolume(reply) => {
                             let empty = HashSet::new();
                             inspect_browser_audio_sessions(&empty, None);
+                            let _ = reply.send(());
+                        }
+                        MonitorCmd::SyncOverlayDesktop(hwnd_raw, reply) => {
+                            let ov_hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+                            caches.sync_overlay_desktop(ov_hwnd);
                             let _ = reply.send(());
                         }
                     }
@@ -1159,6 +1194,20 @@ pub fn detect_playback_fast() -> DetectedBrowserMedia {
         }
     }
     DetectedBrowserMedia::default()
+}
+
+/// Moves the overlay HWND to the active YouTube browser window's Windows Virtual Desktop if different.
+pub fn sync_overlay_to_active_browser_desktop(overlay_hwnd_raw: isize) {
+    if overlay_hwnd_raw == 0 {
+        return;
+    }
+    let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+    if monitor_tx()
+        .try_send(MonitorCmd::SyncOverlayDesktop(overlay_hwnd_raw, reply_tx))
+        .is_ok()
+    {
+        let _ = reply_rx.recv_timeout(std::time::Duration::from_millis(120));
+    }
 }
 
 /// Smoothly sets volume on all active browser audio sessions (`0.05..=1.0`) for Per-App Audio Ducking.

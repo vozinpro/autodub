@@ -68,8 +68,8 @@ pub struct LoopbackMonitorStatus {
 pub use windows_monitor::{
     acquire_single_instance, attach_worker_to_kill_job, detect_browser_media, detect_playback_fast,
     detect_system_locale, is_pid_alive, open_external_url, restore_excluded_worker_volume,
-    set_browser_ducking, set_excluded_worker_pid, show_system_toast, SingleInstanceGuard,
-    WorkerJobGuard,
+    set_browser_ducking, set_excluded_worker_pid, show_system_toast,
+    sync_overlay_to_active_browser_desktop, SingleInstanceGuard, WorkerJobGuard,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -111,6 +111,9 @@ pub fn show_system_toast(
 ) -> Result<(), String> {
     Ok(())
 }
+
+#[cfg(not(target_os = "windows"))]
+pub fn sync_overlay_to_active_browser_desktop(_overlay_hwnd_raw: isize) {}
 
 #[cfg(not(target_os = "windows"))]
 pub struct SingleInstanceGuard;

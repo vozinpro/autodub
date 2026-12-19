@@ -29,11 +29,15 @@
     testLocalBtn: document.getElementById('testLocalBtn'),
     localTestStatus: document.getElementById('localTestStatus'),
     donateBtn: document.getElementById('donateBtn'),
+    discussBtn: document.getElementById('discussBtn'),
+    bugBtn: document.getElementById('bugBtn'),
+    copyDiagBtn: document.getElementById('copyDiagBtn'),
+    emailBtn: document.getElementById('emailBtn'),
     resetBtn: document.getElementById('resetBtn')
   };
 
-  const DONATE_URL =
-    'https://www.paypal.com/donate/?business=admin%40d3s.one&no_recurring=0&item_name=Support+Auto+Dub+Translate&currency_code=USD';
+  const PAYPAL_BASE_URL =
+    'https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD';
 
   let currentSettings = {};
 
@@ -393,8 +397,62 @@
     }
   });
 
-  els.donateBtn.addEventListener('click', () => {
-    chrome.tabs.create({ url: DONATE_URL });
+  function openDonate(amountUsd) {
+    const suffix = amountUsd ? `&amount=${amountUsd}` : '';
+    chrome.runtime.sendMessage({
+      type: 'TRACK_EVENT',
+      name: 'donate_click',
+      params: { platform: 'extension', amount_usd: amountUsd || 0 }
+    }).catch(() => {});
+    chrome.tabs.create({ url: `${PAYPAL_BASE_URL}${suffix}` });
+  }
+
+  els.donateBtn?.addEventListener('click', () => openDonate(0));
+  document.querySelectorAll('.donate-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const amt = Number(btn.getAttribute('data-amount') || 0);
+      openDonate(amt > 0 ? amt : 0);
+    });
+  });
+
+  function buildExtensionDiag() {
+    const ver = chrome.runtime.getManifest?.().version || '1.2.0';
+    return `Auto Dub Translate Extension v${ver} | Target: ${currentSettings.targetLang || 'auto'} | Engine: ${currentSettings.ttsEngine || 'auto'} | Mode: ${currentSettings.translationMode || 'google_free'} | UA: ${navigator.userAgent}`;
+  }
+
+  els.discussBtn?.addEventListener('click', () => {
+    chrome.runtime.sendMessage({
+      type: 'TRACK_EVENT',
+      name: 'feature_used',
+      params: { feature_name: 'support_discussions' }
+    }).catch(() => {});
+    chrome.tabs.create({ url: 'https://github.com/vozinpro/autodub/discussions' });
+  });
+
+  els.bugBtn?.addEventListener('click', () => {
+    chrome.runtime.sendMessage({
+      type: 'TRACK_EVENT',
+      name: 'feature_used',
+      params: { feature_name: 'support_issue' }
+    }).catch(() => {});
+    const diag = buildExtensionDiag();
+    const title = encodeURIComponent('[Extension] Feedback / Bug Report');
+    const body = encodeURIComponent(`### Environment\n\`${diag}\`\n\n### Description\n`);
+    chrome.tabs.create({ url: `https://github.com/vozinpro/autodub/issues/new?title=${title}&body=${body}` });
+  });
+
+  els.copyDiagBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(buildExtensionDiag());
+      const prev = els.copyDiagBtn.textContent;
+      els.copyDiagBtn.textContent = '✓';
+      setTimeout(() => { if (els.copyDiagBtn) els.copyDiagBtn.textContent = prev; }, 1500);
+    } catch {}
+  });
+
+  els.emailBtn?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText('admin@d3s.one'); } catch {}
+    chrome.tabs.create({ url: 'mailto:admin@d3s.one?subject=Auto%20Dub%20Translate%20Support' });
   });
 
   els.resetBtn.addEventListener('click', async () => {

@@ -49,7 +49,11 @@
       tipSub: 'Show / Hide floating subtitle overlay',
       tipStop: 'Stop current sentence',
       tipDonate: 'Open PayPal donation form (admin@d3s.one)',
-      tipUiLang: 'App interface language'
+      tipUiLang: 'App interface language',
+      coffeeLbl: '☕ Coffee',
+      discussLbl: 'Community',
+      issueLbl: 'Bug',
+      copyInfoLbl: 'Info'
     },
     vi: {
       waitingVideo: 'Đang chờ video YouTube',
@@ -95,7 +99,11 @@
       tipSub: 'Hiện / Ẩn phụ đề nổi',
       tipStop: 'Ngắt câu đang đọc',
       tipDonate: 'Sao chép email PayPal',
-      tipUiLang: 'Ngôn ngữ giao diện ứng dụng'
+      tipUiLang: 'Ngôn ngữ giao diện ứng dụng',
+      coffeeLbl: '☕ Ủng hộ',
+      discussLbl: 'Trao đổi',
+      issueLbl: 'Báo lỗi',
+      copyInfoLbl: 'Copy máy'
     },
     ja: {
       waitingVideo: 'YouTube動画を待機中',
@@ -141,7 +149,11 @@
       tipSub: '字幕オーバーレイ表示切替',
       tipStop: '再生中の音声を停止',
       tipDonate: 'PayPalメールをコピー',
-      tipUiLang: 'アプリ表示言語'
+      tipUiLang: 'アプリ表示言語',
+      coffeeLbl: '☕ 支援',
+      discussLbl: '相談',
+      issueLbl: '不具合',
+      copyInfoLbl: '情報'
     },
     ko: {
       waitingVideo: 'YouTube 동영상 대기 중',
@@ -419,6 +431,17 @@
     opacitySlider: document.getElementById('opacitySlider'),
     opacityVal: document.getElementById('opacityVal'),
     btnDonate: document.getElementById('btnDonate'),
+    btnDonate2: document.getElementById('btnDonate2'),
+    btnDonate5: document.getElementById('btnDonate5'),
+    btnDonate10: document.getElementById('btnDonate10'),
+    btnSupportDiscuss: document.getElementById('btnSupportDiscuss'),
+    btnSupportIssue: document.getElementById('btnSupportIssue'),
+    btnCopyDiag: document.getElementById('btnCopyDiag'),
+    btnSupportEmail: document.getElementById('btnSupportEmail'),
+    lblCoffeeStrip: document.getElementById('lblCoffeeStrip'),
+    txtSupportDiscuss: document.getElementById('txtSupportDiscuss'),
+    txtSupportIssue: document.getElementById('txtSupportIssue'),
+    txtCopyDiag: document.getElementById('txtCopyDiag'),
     btnUpdate: document.getElementById('btnUpdate'),
     uiLangSelect: document.getElementById('uiLangSelect'),
     txtVoiceBtn: document.getElementById('txtVoiceBtn'),
@@ -459,6 +482,10 @@
     if (els.lblSubToggle) els.lblSubToggle.title = t.tipSub;
     if (els.btnStopVoice) els.btnStopVoice.title = t.tipStop;
     if (els.btnDonate) els.btnDonate.title = t.tipDonate;
+    if (els.lblCoffeeStrip) els.lblCoffeeStrip.textContent = t.coffeeLbl || '☕ Coffee';
+    if (els.txtSupportDiscuss) els.txtSupportDiscuss.textContent = t.discussLbl || 'Community';
+    if (els.txtSupportIssue) els.txtSupportIssue.textContent = t.issueLbl || 'Bug';
+    if (els.txtCopyDiag) els.txtCopyDiag.textContent = t.copyInfoLbl || 'Info';
     if (els.uiLangSelect) {
       els.uiLangSelect.title = t.tipUiLang;
       const autoOpt = els.uiLangSelect.querySelector('option[value="auto"]');
@@ -845,15 +872,65 @@
       } catch {}
     });
   }
-  if (els.btnDonate) {
-    els.btnDonate.addEventListener('click', async () => {
+  const donateButtons = [els.btnDonate, els.btnDonate2, els.btnDonate5, els.btnDonate10].filter(Boolean);
+  for (const btn of donateButtons) {
+    btn.addEventListener('click', async () => {
+      const amtRaw = btn.dataset?.amount ? Number(btn.dataset.amount) : null;
+      const amountUsd = Number.isFinite(amtRaw) && amtRaw > 0 ? amtRaw : null;
       if (invoke) {
         try {
-          await invoke('open_donate_url');
+          await invoke('open_donate_url', { amountUsd });
         } catch {}
       } else {
-        window.open('https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD', '_blank');
+        const suffix = amountUsd ? `&amount=${amountUsd}` : '';
+        window.open(`https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD${suffix}`, '_blank');
       }
+    });
+  }
+
+  if (els.btnSupportDiscuss) {
+    els.btnSupportDiscuss.addEventListener('click', async () => {
+      if (invoke) {
+        try { await invoke('open_support_url', { kind: 'discussions' }); } catch {}
+      } else {
+        window.open('https://github.com/vozinpro/autodub/discussions', '_blank');
+      }
+    });
+  }
+
+  if (els.btnSupportIssue) {
+    els.btnSupportIssue.addEventListener('click', async () => {
+      if (invoke) {
+        try { await invoke('open_support_url', { kind: 'issue' }); } catch {}
+      } else {
+        window.open('https://github.com/vozinpro/autodub/issues/new', '_blank');
+      }
+    });
+  }
+
+  if (els.btnCopyDiag) {
+    els.btnCopyDiag.addEventListener('click', async () => {
+      if (!invoke) return;
+      try {
+        const text = await invoke('get_diagnostics_text');
+        await navigator.clipboard.writeText(text);
+        const orig = els.txtCopyDiag?.textContent;
+        if (els.txtCopyDiag) {
+          els.txtCopyDiag.textContent = getStrings(currentUiLang).copied || '✓ Copied';
+          setTimeout(() => {
+            if (els.txtCopyDiag) els.txtCopyDiag.textContent = orig;
+          }, 1500);
+        }
+      } catch {}
+    });
+  }
+
+  if (els.btnSupportEmail) {
+    els.btnSupportEmail.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText('admin@d3s.one');
+      } catch {}
+      window.location.href = 'mailto:admin@d3s.one?subject=Auto%20Dub%20Translate%20Support';
     });
   }
 

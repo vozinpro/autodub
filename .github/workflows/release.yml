@@ -95,18 +95,33 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: autodub-android-debug-keystore-v1
-      - name: Build Android APK
+      - name: Build Android APK & Play AAB
         working-directory: apps/autodub-android
-        run: gradle assembleRelease --no-daemon
-      - name: Stage APK artifact
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/autodub-release.keystore
+            export ANDROID_KEYSTORE_PATH=/tmp/autodub-release.keystore
+          fi
+          gradle assembleDirectRelease bundlePlayRelease --no-daemon
+      - name: Stage APK and AAB artifacts
         shell: bash
         run: |
           mkdir -p upload
-          cp apps/autodub-android/app/build/outputs/apk/release/app-release.apk upload/AutoDubTranslate-android.apk
+          cp apps/autodub-android/app/build/outputs/apk/direct/release/app-direct-release.apk upload/AutoDubTranslate-android.apk
+          cp apps/autodub-android/app/build/outputs/bundle/playRelease/app-play-release.aab upload/AutoDubTranslate-android-play.aab || cp apps/autodub-android/app/build/outputs/bundle/play/release/app-play-release.aab upload/AutoDubTranslate-android-play.aab
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
           path: upload/AutoDubTranslate-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-play-aab
+          path: upload/AutoDubTranslate-android-play.aab
 
   publish-release:
     needs: [build-windows, build-android]
@@ -156,4 +171,5 @@ jobs:
           files: |
             release-assets/AutoDubTranslate-win-*.exe
             release-assets/AutoDubTranslate-android.apk
+            release-assets/AutoDubTranslate-android-play.aab
             release-assets/latest.json

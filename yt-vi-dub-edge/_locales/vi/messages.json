@@ -203,6 +203,21 @@
     "btnDonate":  {
                       "message":  "Mời cà phê"
                   },
+    "lblSupportCoffee":  {
+                             "message":  "Ủng hộ cà phê"
+                         },
+    "lblCommunitySupport":  {
+                                "message":  "Hỗ trợ"
+                            },
+    "btnCommunity":  {
+                         "message":  "Trao đổi"
+                     },
+    "btnBug":  {
+                   "message":  "Báo lỗi"
+               },
+    "btnCopyInfo":  {
+                        "message":  "Copy máy"
+                    },
     "ctxReadSelection":  {
                              "message":  "Auto Dub Translate: Dịch \u0026 Đọc đoạn đã chọn"
                          },

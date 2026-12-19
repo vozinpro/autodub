@@ -68,7 +68,18 @@ data class LocalizedStrings(
     val dubLangHighlightHint: String,
     val addQuickTileBtn: String,
     val addQuickTileAlready: String,
-    val addQuickTileAdded: String
+    val addQuickTileAdded: String,
+    val coffeeCardTitle: String,
+    val coffeeCardDescDirect: String,
+    val coffeeCardDescPlay: String,
+    val supportCardTitle: String,
+    val btnDiscussions: String,
+    val btnReportBug: String,
+    val btnCopyInfo: String,
+    val btnEmailSupport: String,
+    val copiedToast: String,
+    val playBillingPending: String,
+    val thankYouTip: String
 )
 
 object PrefsStore {
@@ -144,7 +155,18 @@ object PrefsStore {
                 dubLangHighlightHint = "👆 Chọn ngôn ngữ bạn muốn nghe thuyết minh",
                 addQuickTileBtn = "Thêm nút Auto Dub vào thanh Cài đặt nhanh",
                 addQuickTileAlready = "Nút Auto Dub đã có sẵn trên thanh Cài đặt nhanh!",
-                addQuickTileAdded = "Đã thêm nút Auto Dub vào thanh Cài đặt nhanh!"
+                addQuickTileAdded = "Đã thêm nút Auto Dub vào thanh Cài đặt nhanh!",
+                coffeeCardTitle = "☕ Mời tác giả ly cà phê",
+                coffeeCardDescDirect = "Auto Dub miễn phí 100%. Mọi đóng góp qua PayPal (admin@d3s.one) giúp duy trì và nâng cấp giọng AI mới.",
+                coffeeCardDescPlay = "Auto Dub miễn phí 100%. Ủng hộ qua Google Play giúp duy trì và nâng cấp giọng AI mới.",
+                supportCardTitle = "💬 Trao đổi & Hỗ trợ",
+                btnDiscussions = "Cộng đồng",
+                btnReportBug = "Báo lỗi",
+                btnCopyInfo = "Copy máy",
+                btnEmailSupport = "Email",
+                copiedToast = "Đã sao chép thông tin chẩn đoán!",
+                playBillingPending = "Gói ủng hộ trên Google Play đang chờ kích hoạt trên Play Console — cảm ơn bạn!",
+                thankYouTip = "Cảm ơn bạn rất nhiều đã mời cà phê ủng hộ Auto Dub!"
             )
             "ja" -> LocalizedStrings(
                 readyNotification = "Auto Dub の準備が整いました。YouTube を開いて体験してください！",
@@ -200,7 +222,18 @@ object PrefsStore {
                 dubLangHighlightHint = "👆 吹き替えたい言語を選択してください",
                 addQuickTileBtn = "クイック設定パネルに Auto Dub ボタンを追加",
                 addQuickTileAlready = "クイック設定にすでに追加されています",
-                addQuickTileAdded = "クイック設定に Auto Dub を追加しました！"
+                addQuickTileAdded = "クイック設定に Auto Dub を追加しました！",
+                coffeeCardTitle = "☕ 開発者をコーヒーで支援",
+                coffeeCardDescDirect = "Auto Dub は完全無料です。PayPal (admin@d3s.one) でのご支援が開発の励みになります。",
+                coffeeCardDescPlay = "Auto Dub は完全無料です。Google Play からのご支援が開発の励みになります。",
+                supportCardTitle = "💬 コミュニティ & サポート",
+                btnDiscussions = "コミュニティ",
+                btnReportBug = "不具合報告",
+                btnCopyInfo = "環境情報",
+                btnEmailSupport = "メール",
+                copiedToast = "診断情報をコピーしました",
+                playBillingPending = "Google Play 支援アイテムは準備中です。",
+                thankYouTip = "Auto Dub へのご支援ありがとうございます！"
             )
             else -> LocalizedStrings(
                 readyNotification = "Auto Dub is ready — open YouTube to experience it!",
@@ -256,7 +289,18 @@ object PrefsStore {
                 dubLangHighlightHint = "👆 Pick the language you want to hear",
                 addQuickTileBtn = "Add Auto Dub button to Quick Settings",
                 addQuickTileAlready = "Auto Dub is already in Quick Settings!",
-                addQuickTileAdded = "Added Auto Dub button to Quick Settings!"
+                addQuickTileAdded = "Added Auto Dub button to Quick Settings!",
+                coffeeCardTitle = "☕ Buy the Developer a Coffee",
+                coffeeCardDescDirect = "Auto Dub is 100% free. Your PayPal support (admin@d3s.one) helps keep updates and new voices coming.",
+                coffeeCardDescPlay = "Auto Dub is 100% free. Voluntary Google Play tips help fund ongoing improvements and new features.",
+                supportCardTitle = "💬 Community & Support",
+                btnDiscussions = "Community",
+                btnReportBug = "Report Bug",
+                btnCopyInfo = "Copy Info",
+                btnEmailSupport = "Email",
+                copiedToast = "Diagnostic info copied!",
+                playBillingPending = "Google Play tip item is being activated on Play Console — thank you!",
+                thankYouTip = "Thank you for supporting Auto Dub!"
             )
         }
     }

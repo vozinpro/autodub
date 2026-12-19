@@ -169,8 +169,23 @@
       <div id="calibBar" class="calib-bar"><div id="calibBarFill" class="calib-bar-fill"></div></div>
     </section>
 
+    <section class="support-strip" aria-label="Support and Donation">
+      <div class="support-group">
+        <span id="lblCoffeeStrip" class="strip-label">☕ Coffee</span>
+        <button id="btnDonate2" class="pill-btn amber" type="button" data-amount="2">$2</button>
+        <button id="btnDonate5" class="pill-btn amber" type="button" data-amount="5">$5</button>
+        <button id="btnDonate10" class="pill-btn amber" type="button" data-amount="10">$10</button>
+        <button id="btnDonate" class="pill-btn amber" type="button" title="PayPal (admin@d3s.one)">PayPal</button>
+      </div>
+      <div class="support-group">
+        <button id="btnSupportDiscuss" class="pill-btn" type="button" title="Community Discussions">💬 <span id="txtSupportDiscuss">Community</span></button>
+        <button id="btnSupportIssue" class="pill-btn" type="button" title="Report a Bug">🐞 <span id="txtSupportIssue">Bug</span></button>
+        <button id="btnCopyDiag" class="pill-btn" type="button" title="Copy Diagnostics">📋 <span id="txtCopyDiag">Info</span></button>
+      </div>
+    </section>
+
     <footer class="footer">
-      <button id="btnDonate" class="donate-link" type="button" title="Donate via PayPal (admin@d3s.one)">PayPal · admin@d3s.one</button>
+      <button id="btnSupportEmail" class="donate-link" type="button" title="Email admin@d3s.one">✉ admin@d3s.one</button>
       <div class="footer-right">
         <button id="btnUpdate" class="update-pill" type="button" title="Check for updates">v0.1.0</button>
         <select id="uiLangSelect" class="footer-lang" aria-label="App UI language" title="Interface language">

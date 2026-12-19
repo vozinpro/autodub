@@ -101,12 +101,31 @@
           <p id="localTestStatus" class="hint"></p>
         </div>
       </section>
+      <section class="card support-card">
+        <div class="support-row">
+          <span class="support-label">☕ <span data-i18n="lblSupportCoffee">Buy me a coffee</span></span>
+          <div class="chip-row">
+            <button type="button" class="chip-btn amber donate-preset" data-amount="2">$2</button>
+            <button type="button" class="chip-btn amber donate-preset" data-amount="5">$5</button>
+            <button type="button" class="chip-btn amber donate-preset" data-amount="10">$10</button>
+            <button type="button" id="donateBtn" class="chip-btn amber" title="PayPal (admin@d3s.one)">PayPal</button>
+          </div>
+        </div>
+        <div class="support-row">
+          <span class="support-label">💬 <span data-i18n="lblCommunitySupport">Support</span></span>
+          <div class="chip-row">
+            <button type="button" id="discussBtn" class="chip-btn" data-i18n="btnCommunity">Community</button>
+            <button type="button" id="bugBtn" class="chip-btn" data-i18n="btnBug">Bug</button>
+            <button type="button" id="copyDiagBtn" class="chip-btn" data-i18n="btnCopyInfo">Info</button>
+            <button type="button" id="emailBtn" class="chip-btn" title="admin@d3s.one">Email</button>
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer class="footer">
       <span><span data-i18n="shortcutHint">Shortcut:</span> <kbd>Alt</kbd> + <kbd>V</kbd></span>
       <div class="footer-actions">
-        <button type="button" id="donateBtn" class="donate-btn" title="admin@d3s.one">☕ <span data-i18n="btnDonate">Coffee</span></button>
         <button type="button" id="resetBtn" class="link-btn" data-i18n="btnReset">Reset</button>
       </div>
     </footer>

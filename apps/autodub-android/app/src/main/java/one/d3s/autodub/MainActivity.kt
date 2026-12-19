@@ -2,7 +2,10 @@ package one.d3s.autodub
 
 import android.Manifest
 import android.app.StatusBarManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -24,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,6 +76,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import one.d3s.autodub.ffi.AutoDubCore
+import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -259,19 +264,68 @@ class MainActivity : ComponentActivity() {
                                     ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com"))
                                 startActivity(yt)
                             },
-                            onOpenDonate = {
-                                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "donate_click"))
-                                val url = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD"
-                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            onDonateAmount = { amountUsd ->
+                                if (BuildConfig.USE_PLAY_BILLING) {
+                                    PlayBillingHelper.launchTip(this@MainActivity, amountUsd)
+                                } else {
+                                    AutoDubCore.analyticsTrack(
+                                        "donate_click",
+                                        mapOf("platform" to "android_direct", "amount_usd" to amountUsd)
+                                    )
+                                    val amtQuery = if (amountUsd > 0) "&amount=$amountUsd" else ""
+                                    val url = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD$amtQuery"
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            },
+                            onOpenDiscussions = {
+                                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "support_discussions"))
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/vozinpro/autodub/discussions")))
+                            },
+                            onOpenReportBug = {
+                                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "support_issue"))
+                                val diag = buildAndroidDiagnostics(state)
+                                val title = URLEncoder.encode("[Android] Feedback / Bug Report", "UTF-8")
+                                val body = URLEncoder.encode("### Environment\n`$diag`\n\n### Description\n", "UTF-8")
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/vozinpro/autodub/issues/new?title=$title&body=$body")))
+                            },
+                            onCopyDiagnostics = {
+                                val diag = buildAndroidDiagnostics(state)
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("AutoDub Diagnostics", diag))
+                                Toast.makeText(this@MainActivity, PrefsStore.strings().copiedToast, Toast.LENGTH_SHORT).show()
+                            },
+                            onOpenEmailSupport = {
+                                AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "support_email"))
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Support Email", "admin@d3s.one"))
+                                val mail = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:admin@d3s.one")).apply {
+                                    putExtra(Intent.EXTRA_SUBJECT, "Auto Dub Translate Android Support")
+                                    putExtra(Intent.EXTRA_TEXT, "\n\n---\n${buildAndroidDiagnostics(state)}")
+                                }
+                                runCatching { startActivity(mail) }.onFailure {
+                                    Toast.makeText(this@MainActivity, "admin@d3s.one", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             onOpenReleases = {
                                 AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "check_update"))
-                                startActivity(
-                                    Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("https://github.com/vozinpro/autodub/releases/latest")
+                                if (BuildConfig.USE_PLAY_BILLING) {
+                                    val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$packageName"))
+                                    runCatching { startActivity(market) }.onFailure {
+                                        startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse("https://github.com/vozinpro/autodub/releases/latest")
+                                        )
                                     )
-                                )
+                                }
                             },
                             onAddQuickTile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 {
@@ -302,6 +356,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun buildAndroidDiagnostics(state: DubUiState): String {
+        val flavor = if (BuildConfig.USE_PLAY_BILLING) "play" else "direct"
+        return "Auto Dub Android v${BuildConfig.VERSION_NAME} ($flavor) | ${Build.MANUFACTURER} ${Build.MODEL} (SDK ${Build.VERSION.SDK_INT}) | Target: ${state.prefs.targetLang} | Voice: ${state.prefs.voicePref} | Rate: ${String.format(Locale.US, "%.2fx", state.prefs.speechRate)}"
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -520,7 +579,11 @@ private fun AutoDubScreen(
     onGrantOverlay: () -> Unit,
     onGrantMediaListener: () -> Unit,
     onOpenYoutube: () -> Unit,
-    onOpenDonate: () -> Unit,
+    onDonateAmount: (Int) -> Unit,
+    onOpenDiscussions: () -> Unit,
+    onOpenReportBug: () -> Unit,
+    onCopyDiagnostics: () -> Unit,
+    onOpenEmailSupport: () -> Unit,
     onOpenReleases: () -> Unit,
     onAddQuickTile: (() -> Unit)? = null
 ) {
@@ -819,13 +882,102 @@ private fun AutoDubScreen(
             )
         }
 
+        // Coffee / Donation Card (Play Billing on Play Store build; PayPal on direct APK)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF151921), RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(s.coffeeCardTitle, color = Color(0xFFFBBF24), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = if (BuildConfig.USE_PLAY_BILLING) s.coffeeCardDescPlay else s.coffeeCardDescDirect,
+                color = Color(0xFF9CA3AF),
+                fontSize = 12.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(2, 5, 10).forEach { amt ->
+                    OutlinedButton(
+                        onClick = { onDonateAmount(amt) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
+                    ) {
+                        Text("$$amt", color = Color(0xFFFCD34D), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+                if (!BuildConfig.USE_PLAY_BILLING) {
+                    OutlinedButton(
+                        onClick = { onDonateAmount(0) },
+                        modifier = Modifier.weight(1.2f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.55f))
+                    ) {
+                        Text("PayPal", color = Color(0xFFFCD34D), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // Community & Support Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF151921), RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(s.supportCardTitle, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenDiscussions,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                ) {
+                    Text(s.btnDiscussions, color = Color.White, fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = onOpenReportBug,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                ) {
+                    Text(s.btnReportBug, color = Color.White, fontSize = 12.sp)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCopyDiagnostics,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                ) {
+                    Text(s.btnCopyInfo, color = Color(0xFFD1D5DB), fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = onOpenEmailSupport,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                ) {
+                    Text(s.btnEmailSupport, color = Color(0xFFD1D5DB), fontSize = 12.sp)
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onOpenDonate) {
-                Text(s.supportPaypal, fontSize = 12.sp, color = Color(0xFF9CA3AF))
-            }
+            Text("admin@d3s.one", fontSize = 12.sp, color = Color(0xFF6B7280))
             TextButton(onClick = onOpenReleases) {
                 Text(s.checkUpdate, fontSize = 12.sp, color = Color(0xFF30D158))
             }

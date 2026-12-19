@@ -2652,9 +2652,90 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
 }
 
 #[tauri::command]
-fn open_donate_url() -> Result<(), String> {
-    const PAYPAL_SUPPORT_URL: &str = "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD";
-    autodub_native::open_external_url(PAYPAL_SUPPORT_URL)
+fn open_donate_url(amount_usd: Option<u32>, state: State<'_, AppSharedState>) -> Result<(), String> {
+    let url = match amount_usd.filter(|&a| a > 0 && a <= 500) {
+        Some(amt) => format!(
+            "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD&amount={amt}"
+        ),
+        None => "https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&no_shipping=1&currency_code=USD".to_string(),
+    };
+    state.track_event(
+        "donate_click",
+        BTreeMap::from([
+            ("platform".to_string(), serde_json::json!("windows")),
+            ("amount_usd".to_string(), serde_json::json!(amount_usd.unwrap_or(0))),
+        ]),
+    );
+    autodub_native::open_external_url(&url)
+}
+
+#[tauri::command]
+fn get_diagnostics_text(state: State<'_, AppSharedState>) -> String {
+    let (target_lang, voice_pref, ui_lang, rate, opacity, browser_name) = state
+        .runtime
+        .lock()
+        .map(|rt| {
+            (
+                rt.config.target_lang.clone(),
+                rt.config.voice_pref.clone(),
+                rt.config.ui_lang.clone(),
+                rt.config.speech_rate,
+                rt.config.overlay_opacity,
+                rt.browser.browser_name.clone(),
+            )
+        })
+        .unwrap_or_else(|_| ("en".into(), "auto".into(), "auto".into(), 1.2, 0.8, String::new()));
+
+    format!(
+        "Auto Dub Translate v{} | OS: {} ({}) | UI: {} | Target: {} | Voice: {} | Rate: {:.2}x | Opacity: {}% | Browser: {}",
+        updater::current_app_version(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        ui_lang,
+        target_lang,
+        voice_pref,
+        rate,
+        (opacity * 100.0).round() as i32,
+        if browser_name.is_empty() { "none" } else { &browser_name }
+    )
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push_str("%20"),
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(&mut out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn open_support_url(kind: String, state: State<'_, AppSharedState>) -> Result<(), String> {
+    let diag = get_diagnostics_text(state.clone());
+    let url = match kind.as_str() {
+        "discussions" => "https://github.com/vozinpro/autodub/discussions".to_string(),
+        "issue" => {
+            let title = percent_encode_query("[Windows] Feedback / Bug Report");
+            let body = percent_encode_query(&format!(
+                "### Environment\n`{diag}`\n\n### Description\n(Describe what happened or what feature you want)\n"
+            ));
+            format!("https://github.com/vozinpro/autodub/issues/new?title={title}&body={body}")
+        }
+        _ => "https://github.com/vozinpro/autodub".to_string(),
+    };
+    state.track_event(
+        "feature_used",
+        BTreeMap::from([("feature_name".to_string(), serde_json::json!(format!("support_{kind}")))]),
+    );
+    autodub_native::open_external_url(&url)
 }
 
 #[tauri::command]
@@ -2990,6 +3071,8 @@ pub fn run() {
             load_caption_text,
             activate_local_captions,
             open_donate_url,
+            get_diagnostics_text,
+            open_support_url,
             reset_overlay_position,
             check_app_update,
             install_app_update

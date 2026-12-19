@@ -203,6 +203,21 @@
     "btnDonate":  {
                       "message":  "Buy me a coffee"
                   },
+    "lblSupportCoffee":  {
+                             "message":  "Buy me a coffee"
+                         },
+    "lblCommunitySupport":  {
+                                "message":  "Support"
+                            },
+    "btnCommunity":  {
+                         "message":  "Community"
+                     },
+    "btnBug":  {
+                   "message":  "Bug"
+               },
+    "btnCopyInfo":  {
+                        "message":  "Info"
+                    },
     "ctxReadSelection":  {
                              "message":  "Auto Dub Translate: Translate \u0026 Read Selection"
                          },

@@ -54,6 +54,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import one.d3s.autodub.ffi.AutoDubCore
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -96,19 +100,61 @@ class MainActivity : ComponentActivity() {
             val allGranted = notifGranted && canDrawOverlays && mediaListenerEnabled
             var wizardPassed by remember { mutableStateOf(allGranted) }
             var notifPromptedOnce by remember { mutableStateOf(false) }
+            var waitPermJob by remember { mutableStateOf<Job?>(null) }
             if (!allGranted) {
                 wizardPassed = false
+            }
+
+            fun syncPermissionsNow() {
+                val n = MediaTracker.isNotificationGranted(this@MainActivity)
+                val o = MediaTracker.isOverlayGranted(this@MainActivity)
+                val m = MediaTracker.isListenerEnabled(this@MainActivity)
+                notifGranted = n
+                canDrawOverlays = o
+                mediaListenerEnabled = m
+                if (n && o && m) {
+                    SubtitleOverlayService.start(this@MainActivity)
+                    if (!wizardPassed) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            PrefsStore.strings().readyNotification,
+                            Toast.LENGTH_LONG
+                        ).show()
+                        wizardPassed = true
+                    }
+                }
+            }
+
+            // Uses lifecycleScope (not Compose frame clock) so polling runs while Settings is foregrounded.
+            fun watchSettingsGrant(checkGranted: () -> Boolean) {
+                waitPermJob?.cancel()
+                waitPermJob = lifecycleScope.launch {
+                    repeat(120) {
+                        delay(400)
+                        if (checkGranted()) {
+                            syncPermissionsNow()
+                            startActivity(
+                                Intent(this@MainActivity, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                }
+                            )
+                            return@launch
+                        }
+                    }
+                }
             }
 
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val obs = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
-                        notifGranted = MediaTracker.isNotificationGranted(this@MainActivity)
-                        canDrawOverlays = MediaTracker.isOverlayGranted(this@MainActivity)
-                        mediaListenerEnabled = MediaTracker.isListenerEnabled(this@MainActivity)
-                        if (notifGranted && canDrawOverlays && mediaListenerEnabled) {
-                            SubtitleOverlayService.start(this@MainActivity)
+                        waitPermJob?.cancel()
+                        syncPermissionsNow()
+                        lifecycleScope.launch {
+                            delay(350)
+                            syncPermissionsNow()
+                            delay(550)
+                            syncPermissionsNow()
                         }
                     }
                 }
@@ -144,6 +190,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onRequestOverlay = {
+                                watchSettingsGrant { MediaTracker.isOverlayGranted(this@MainActivity) }
                                 startActivity(
                                     Intent(
                                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -152,6 +199,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             },
                             onRequestMedia = {
+                                watchSettingsGrant { MediaTracker.isListenerEnabled(this@MainActivity) }
                                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                             },
                             onOpenAppInfo = {

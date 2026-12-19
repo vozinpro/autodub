@@ -1,7 +1,10 @@
 package one.d3s.autodub
 
 import android.Manifest
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -254,6 +257,29 @@ class MainActivity : ComponentActivity() {
                                         Uri.parse("https://github.com/vozinpro/autodub/releases/latest")
                                     )
                                 )
+                            },
+                            onAddQuickTile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                {
+                                    val s = PrefsStore.strings()
+                                    val sbm = getSystemService(StatusBarManager::class.java)
+                                    sbm?.requestAddTileService(
+                                        ComponentName(this@MainActivity, AutoDubTileService::class.java),
+                                        getString(R.string.tile_label),
+                                        Icon.createWithResource(this@MainActivity, R.drawable.ic_stat_dub),
+                                        mainExecutor
+                                    ) { result ->
+                                        val msg = when (result) {
+                                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> s.addQuickTileAdded
+                                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> s.addQuickTileAlready
+                                            else -> null
+                                        }
+                                        if (!msg.isNullOrBlank()) {
+                                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            } else {
+                                null
                             }
                         )
                     }
@@ -476,7 +502,8 @@ private fun AutoDubScreen(
     onGrantMediaListener: () -> Unit,
     onOpenYoutube: () -> Unit,
     onOpenDonate: () -> Unit,
-    onOpenReleases: () -> Unit
+    onOpenReleases: () -> Unit,
+    onAddQuickTile: (() -> Unit)? = null
 ) {
     val s = PrefsStore.strings()
     val scroll = rememberScrollState()
@@ -548,6 +575,14 @@ private fun AutoDubScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF30D158))
             ) {
                 Text(s.openYoutube, color = Color.Black, fontWeight = FontWeight.Bold)
+            }
+            if (onAddQuickTile != null) {
+                OutlinedButton(
+                    onClick = onAddQuickTile,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(s.addQuickTileBtn, color = Color(0xFFD1D5DB), fontSize = 12.sp)
+                }
             }
         }
 

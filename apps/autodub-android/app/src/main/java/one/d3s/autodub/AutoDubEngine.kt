@@ -224,6 +224,7 @@ object AutoDubEngine {
             stopSpeaking()
         }
         _state.value = _state.value.copy(prefs = next)
+        AutoDubTileService.requestTileSync(ctx)
         refreshSnapshot()
     }
 
@@ -594,7 +595,7 @@ object AutoDubEngine {
         val trCount = sess?.segments?.count { !it.textTranslated.isNullOrBlank() } ?: 0
         val strings = PrefsStore.strings()
         val phase = when {
-            !prefs.autoDetectEnabled -> "Paused"
+            !prefs.autoDetectEnabled -> strings.tilePaused
             stage == OverlayStage.LOADING_SUB -> strings.loadingSub
             sess?.alreadyTargetLang == true -> "Same language (${prefs.targetLang})"
             sess != null -> "$trCount/${sess.segments.size}"

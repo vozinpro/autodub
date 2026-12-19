@@ -43,6 +43,9 @@ class SubtitleOverlayService : Service() {
     companion object {
         private const val CHANNEL_ID = "autodub_playback"
         private const val NOTIF_ID = 1001
+        private const val ACTION_TOGGLE_AUTO_DUB = "one.d3s.autodub.action.TOGGLE_AUTO_DUB"
+        private const val ACTION_TOGGLE_VOICE = "one.d3s.autodub.action.TOGGLE_VOICE"
+        private const val ACTION_TOGGLE_OVERLAY = "one.d3s.autodub.action.TOGGLE_OVERLAY"
 
         fun start(context: Context) {
             val i = Intent(context, SubtitleOverlayService::class.java)
@@ -71,7 +74,7 @@ class SubtitleOverlayService : Service() {
     private var spinnerLangCodes: List<String> = emptyList()
     private val voiceCodes = listOf("auto", "google_tts", "system_tts", "google_online")
     private var suppressingSpinnerCallback = false
-    private var lastNotifText: String? = null
+    private var lastNotifSig: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -80,11 +83,11 @@ class SubtitleOverlayService : Service() {
         AutoDubEngine.init(applicationContext)
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createChannel()
-        val readyText = PrefsStore.strings().readyNotification
+        val initialState = AutoDubEngine.state.value
         ServiceCompat.startForeground(
             this,
             NOTIF_ID,
-            buildNotification(readyText),
+            buildNotification(initialState),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             } else {
@@ -100,6 +103,17 @@ class SubtitleOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_TOGGLE_AUTO_DUB -> AutoDubEngine.updatePrefs {
+                it.copy(autoDetectEnabled = !it.autoDetectEnabled)
+            }
+            ACTION_TOGGLE_VOICE -> AutoDubEngine.updatePrefs {
+                it.copy(voiceEnabled = !it.voiceEnabled)
+            }
+            ACTION_TOGGLE_OVERLAY -> AutoDubEngine.updatePrefs {
+                it.copy(showOverlay = !it.showOverlay)
+            }
+        }
         return START_STICKY
     }
 
@@ -121,19 +135,46 @@ class SubtitleOverlayService : Service() {
         }
     }
 
-    private fun buildNotification(content: String): Notification {
+    private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, SubtitleOverlayService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildNotification(st: DubUiState): Notification {
+        val strs = PrefsStore.strings()
+        val prefs = st.prefs
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val stateLabel = if (prefs.autoDetectEnabled) strs.tileActive else strs.tilePaused
+        val title = "${getString(R.string.tile_label)} · $stateLabel (${prefs.targetLang.uppercase()})"
+        val content = if (!prefs.autoDetectEnabled) {
+            strs.notifPaused
+        } else {
+            st.statusPhase.ifBlank { strs.readyNotification }
+        }
+        val toggleAutoLabel = if (prefs.autoDetectEnabled) strs.notifTurnOff else strs.notifTurnOn
+        val toggleVoiceLabel = if (prefs.voiceEnabled) strs.notifMuteVoice else strs.notifUnmuteVoice
+        val toggleSubLabel = if (prefs.showOverlay) strs.notifHideSub else strs.notifShowSub
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_dub)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(title)
             .setContentText(content)
             .setOngoing(true)
+            .setSilent(true)
             .setContentIntent(openIntent)
+            .addAction(0, toggleAutoLabel, actionPendingIntent(ACTION_TOGGLE_AUTO_DUB, 1))
+            .addAction(0, toggleVoiceLabel, actionPendingIntent(ACTION_TOGGLE_VOICE, 2))
+            .addAction(0, toggleSubLabel, actionPendingIntent(ACTION_TOGGLE_OVERLAY, 3))
             .build()
     }
 
@@ -404,10 +445,12 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun updateOverlayFromState(st: DubUiState) {
-        if (lastNotifText != st.statusPhase) {
-            lastNotifText = st.statusPhase
+        val prefs = st.prefs
+        val notifSig = "${st.statusPhase}|${prefs.autoDetectEnabled}|${prefs.voiceEnabled}|${prefs.showOverlay}|${prefs.targetLang}"
+        if (lastNotifSig != notifSig) {
+            lastNotifSig = notifSig
             val mgr = getSystemService(NotificationManager::class.java)
-            mgr.notify(NOTIF_ID, buildNotification(st.statusPhase))
+            mgr.notify(NOTIF_ID, buildNotification(st))
         }
 
         if (!st.showOverlayNow || !MediaTracker.hasAllRequiredPermissions(this)) {

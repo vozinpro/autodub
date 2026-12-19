@@ -54,7 +54,19 @@ data class LocalizedStrings(
     val wizardStep3Tip: String,
     val wizardStep3Btn: String,
     val wizardAppInfoBtn: String,
-    val wizardFinishBtn: String
+    val wizardFinishBtn: String,
+    val tileActive: String,
+    val tilePaused: String,
+    val notifPaused: String,
+    val notifTurnOn: String,
+    val notifTurnOff: String,
+    val notifMuteVoice: String,
+    val notifUnmuteVoice: String,
+    val notifHideSub: String,
+    val notifShowSub: String,
+    val addQuickTileBtn: String,
+    val addQuickTileAlready: String,
+    val addQuickTileAdded: String
 )
 
 object PrefsStore {
@@ -116,7 +128,19 @@ object PrefsStore {
                 wizardStep3Tip = "Mẹo Samsung/Android 14+: Nếu mục Auto Dub Translate bị mờ (Cài đặt bị hạn chế), bấm 'Mở Thông tin ứng dụng' → biểu tượng ⋮ góc trên phải → 'Cho phép cài đặt bị hạn chế'.",
                 wizardStep3Btn = "Bật đọc Media (Truy cập thông báo)",
                 wizardAppInfoBtn = "Mở Thông tin ứng dụng (nếu bị khóa)",
-                wizardFinishBtn = "Hoàn tất & Bắt đầu sử dụng"
+                wizardFinishBtn = "Hoàn tất & Bắt đầu sử dụng",
+                tileActive = "Đang bật",
+                tilePaused = "Đã tắt",
+                notifPaused = "Auto Dub đang tắt · Nhấn Bật Auto Dub để tiếp tục",
+                notifTurnOn = "Bật Auto Dub",
+                notifTurnOff = "Tắt Auto Dub",
+                notifMuteVoice = "Tắt tiếng",
+                notifUnmuteVoice = "Bật tiếng",
+                notifHideSub = "Ẩn sub",
+                notifShowSub = "Hiện sub",
+                addQuickTileBtn = "Thêm nút Auto Dub vào thanh Cài đặt nhanh",
+                addQuickTileAlready = "Nút Auto Dub đã có sẵn trên thanh Cài đặt nhanh!",
+                addQuickTileAdded = "Đã thêm nút Auto Dub vào thanh Cài đặt nhanh!"
             )
             "ja" -> LocalizedStrings(
                 readyNotification = "Auto Dub の準備が整いました。YouTube を開いて体験してください！",
@@ -158,7 +182,19 @@ object PrefsStore {
                 wizardStep3Tip = "Android 14+ ヒント: 制限付き設定でグレー表示される場合は「アプリ情報」→ 右上 ⋮ →「制限付き設定を許可」を有効にしてください。",
                 wizardStep3Btn = "メディア検出を有効化",
                 wizardAppInfoBtn = "アプリ情報を開く",
-                wizardFinishBtn = "完了して開始"
+                wizardFinishBtn = "完了して開始",
+                tileActive = "オン",
+                tilePaused = "一時停止",
+                notifPaused = "Auto Dub はオフです · タップして再開",
+                notifTurnOn = "Auto Dub オン",
+                notifTurnOff = "Auto Dub オフ",
+                notifMuteVoice = "音声オフ",
+                notifUnmuteVoice = "音声オン",
+                notifHideSub = "字幕オフ",
+                notifShowSub = "字幕オン",
+                addQuickTileBtn = "クイック設定パネルに Auto Dub ボタンを追加",
+                addQuickTileAlready = "クイック設定にすでに追加されています",
+                addQuickTileAdded = "クイック設定に Auto Dub を追加しました！"
             )
             else -> LocalizedStrings(
                 readyNotification = "Auto Dub is ready — open YouTube to experience it!",
@@ -200,7 +236,19 @@ object PrefsStore {
                 wizardStep3Tip = "Android 14+ tip: If Auto Dub Translate is grayed out under Restricted Settings, tap 'Open App Info' → top-right ⋮ menu → 'Allow restricted settings'.",
                 wizardStep3Btn = "Enable Notification Access",
                 wizardAppInfoBtn = "Open App Info (if locked)",
-                wizardFinishBtn = "Finish & Start Using Auto Dub"
+                wizardFinishBtn = "Finish & Start Using Auto Dub",
+                tileActive = "Active",
+                tilePaused = "Paused",
+                notifPaused = "Auto Dub is paused · Tap Resume to continue",
+                notifTurnOn = "Resume Auto Dub",
+                notifTurnOff = "Pause Auto Dub",
+                notifMuteVoice = "Mute Voice",
+                notifUnmuteVoice = "Unmute Voice",
+                notifHideSub = "Hide Sub",
+                notifShowSub = "Show Sub",
+                addQuickTileBtn = "Add Auto Dub button to Quick Settings",
+                addQuickTileAlready = "Auto Dub is already in Quick Settings!",
+                addQuickTileAdded = "Added Auto Dub button to Quick Settings!"
             )
         }
     }

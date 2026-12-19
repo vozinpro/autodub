@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.os.Build
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -282,7 +283,10 @@ object AutoDubEngine {
             if (engine != null) {
                 engine.setAudioAttributes(mediaSpeechAttrs())
                 engine.setSpeechRate(rate.coerceIn(0.6f, 2.0f))
-                val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "seg_$segIdx")
+                val params = Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                }
+                val rc = engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, "seg_$segIdx")
                 if (rc == TextToSpeech.SUCCESS) {
                     requestDuckFocus()
                     return
@@ -447,10 +451,22 @@ object AutoDubEngine {
                             )
                             if (dir != null) {
                                 val seg = activeSess.segments.getOrNull(dir.segmentIndex)
-                                lastSpokenIdx = dir.segmentIndex
-                                spokenEndMs = seg?.endMs
-                                Log.d("AutoDubEngine", "Speaking seg=${dir.segmentIndex} lang=${activeSess.targetLang} pref=${prefs.voicePref} rate=${dir.rate}")
-                                speakPhrase(dir.text, activeSess.targetLang, dir.rate, prefs.voicePref, dir.segmentIndex)
+                                val textToSpeak = seg?.textTranslated?.trim().orEmpty()
+                                if (textToSpeak.isNotEmpty()) {
+                                    lastSpokenIdx = seg?.id ?: dir.segmentIndex
+                                    spokenEndMs = seg?.endMs
+                                    Log.d(
+                                        "AutoDubEngine",
+                                        "Speaking seg=${dir.segmentIndex} lang=${activeSess.targetLang} pref=${prefs.voicePref} rate=${dir.speechRate}"
+                                    )
+                                    speakPhrase(
+                                        textToSpeak,
+                                        activeSess.targetLang,
+                                        dir.speechRate,
+                                        prefs.voicePref,
+                                        dir.segmentIndex
+                                    )
+                                }
                             }
                         }
                     }

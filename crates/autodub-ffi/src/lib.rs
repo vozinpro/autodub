@@ -291,7 +291,15 @@ mod tests {
             let dir_ptr = autodub_next_directive_json(segs_c.as_ptr(), 1200, -1, 1.2, 0.2);
             let dir_str = CStr::from_ptr(dir_ptr).to_string_lossy().into_owned();
             assert!(dir_str.contains("\"segmentIndex\":0"));
+            assert!(dir_str.contains("\"speechRate\":"));
             autodub_free_string(dir_ptr);
+
+            // Also verify Kotlin-shaped JSON (omitting optional speakerId) deserializes cleanly.
+            let kotlin_json = CString::new(r#"[{"id":0,"startMs":1000,"endMs":4000,"textSrc":"Hello","textTranslated":"Xin chào"}]"#).unwrap();
+            let dir_ptr2 = autodub_next_directive_json(kotlin_json.as_ptr(), 1200, -1, 1.2, 0.2);
+            let dir_str2 = CStr::from_ptr(dir_ptr2).to_string_lossy().into_owned();
+            assert!(dir_str2.contains("\"segmentIndex\":0"));
+            autodub_free_string(dir_ptr2);
         }
     }
 }

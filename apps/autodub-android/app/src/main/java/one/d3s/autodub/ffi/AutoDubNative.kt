@@ -59,8 +59,8 @@ data class LoadedSession(
 
 data class PlaybackDirective(
     val segmentIndex: Int,
-    val text: String,
-    val rate: Float
+    val speechRate: Float,
+    val recommendedVideoVolume: Float
 )
 
 object AutoDubCore {
@@ -194,8 +194,8 @@ object AutoDubCore {
         val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         return PlaybackDirective(
             segmentIndex = o.optInt("segmentIndex", -1),
-            text = o.optString("text", ""),
-            rate = o.optDouble("rate", fixedRate.toDouble()).toFloat()
-        ).takeIf { it.segmentIndex >= 0 && it.text.isNotBlank() }
+            speechRate = o.optDouble("speechRate", fixedRate.toDouble()).toFloat(),
+            recommendedVideoVolume = o.optDouble("recommendedVideoVolume", duckVolume.toDouble()).toFloat()
+        ).takeIf { it.segmentIndex >= 0 }
     }
 }

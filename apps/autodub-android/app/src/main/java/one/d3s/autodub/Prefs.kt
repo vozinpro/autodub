@@ -64,6 +64,7 @@ data class LocalizedStrings(
     val notifUnmuteVoice: String,
     val notifHideSub: String,
     val notifShowSub: String,
+    val overlayHideBtn: String,
     val addQuickTileBtn: String,
     val addQuickTileAlready: String,
     val addQuickTileAdded: String
@@ -138,6 +139,7 @@ object PrefsStore {
                 notifUnmuteVoice = "Bật tiếng",
                 notifHideSub = "Ẩn sub",
                 notifShowSub = "Hiện sub",
+                overlayHideBtn = "✕ Ẩn",
                 addQuickTileBtn = "Thêm nút Auto Dub vào thanh Cài đặt nhanh",
                 addQuickTileAlready = "Nút Auto Dub đã có sẵn trên thanh Cài đặt nhanh!",
                 addQuickTileAdded = "Đã thêm nút Auto Dub vào thanh Cài đặt nhanh!"
@@ -192,6 +194,7 @@ object PrefsStore {
                 notifUnmuteVoice = "音声オン",
                 notifHideSub = "字幕オフ",
                 notifShowSub = "字幕オン",
+                overlayHideBtn = "✕ 非表示",
                 addQuickTileBtn = "クイック設定パネルに Auto Dub ボタンを追加",
                 addQuickTileAlready = "クイック設定にすでに追加されています",
                 addQuickTileAdded = "クイック設定に Auto Dub を追加しました！"
@@ -246,6 +249,7 @@ object PrefsStore {
                 notifUnmuteVoice = "Unmute Voice",
                 notifHideSub = "Hide Sub",
                 notifShowSub = "Show Sub",
+                overlayHideBtn = "✕ Hide",
                 addQuickTileBtn = "Add Auto Dub button to Quick Settings",
                 addQuickTileAlready = "Auto Dub is already in Quick Settings!",
                 addQuickTileAdded = "Added Auto Dub button to Quick Settings!"

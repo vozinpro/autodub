@@ -23,7 +23,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
@@ -65,7 +64,7 @@ class SubtitleOverlayService : Service() {
     private var cardBg: GradientDrawable? = null
 
     private var dragHintView: TextView? = null
-    private var btnVoice: Button? = null
+    private var btnVoice: TextView? = null
     private var voiceSpinner: Spinner? = null
     private var langSpinner: Spinner? = null
     private var statusPill: TextView? = null
@@ -230,16 +229,20 @@ class SubtitleOverlayService : Service() {
         }
         dragHintView = hint
 
-        fun makeMiniButton(label: String, onClick: () -> Unit): Button {
-            return Button(this).apply {
+        fun makeMiniButton(label: String, bgColor: Int = Color.argb(44, 255, 255, 255), onClick: () -> Unit): TextView {
+            return TextView(this).apply {
                 text = label
                 textSize = 11f
-                isAllCaps = false
-                setTextColor(Color.parseColor("#E2E8F0"))
-                setBackgroundColor(Color.argb(36, 255, 255, 255))
-                minimumWidth = 0
-                minimumHeight = 0
-                setPadding(dp(7), dp(2), dp(7), dp(2))
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#F1F5F9"))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(6).toFloat()
+                    setColor(bgColor)
+                }
+                isClickable = true
+                isFocusable = true
+                setPadding(dp(8), dp(4), dp(8), dp(4))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     dp(26)
@@ -345,8 +348,9 @@ class SubtitleOverlayService : Service() {
                 it.copy(fontSizeSp = (it.fontSizeSp + 2f).coerceIn(12f, 26f))
             }
         }
-        val btnHide = makeMiniButton("✕") {
+        val btnHide = makeMiniButton(strs.overlayHideBtn, Color.argb(72, 239, 68, 68)) {
             AutoDubEngine.updatePrefs { it.copy(showOverlay = false) }
+            AutoDubCore.analyticsTrack("feature_used", mapOf("feature_name" to "overlay_hide_btn"))
         }
 
         headerRow1.addView(hint)

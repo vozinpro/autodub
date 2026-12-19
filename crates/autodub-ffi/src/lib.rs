@@ -4,7 +4,8 @@ use std::sync::OnceLock;
 
 use autodub_core::{
     calibrate_video_speech_rate, merge_cues, next_playback_directive_fixed, parse_caption_body,
-    text_matches_language_script, youtube::extract_video_id, youtube::fetch_youtube_captions,
+    text_matches_language_script,
+    youtube::{extract_video_id, fetch_youtube_captions, resolve_video_id_by_metadata},
     DubCacheKey, FreeTranslator, MergedSegment, OriginalAudioDetection, TranslatorEngine,
     SUPPORTED_LANGUAGES,
 };
@@ -109,6 +110,22 @@ pub extern "C" fn autodub_supported_languages_json() -> *mut c_char {
 pub unsafe extern "C" fn autodub_extract_video_id(url: *const c_char) -> *mut c_char {
     let input = cstr_to_string(url);
     to_c_ptr(extract_video_id(&input).as_deref().unwrap_or(""))
+}
+
+/// Resolves a YouTube video ID automatically from media metadata (title + channel + duration).
+/// Returns video ID or empty string `""` if no confident match was found. Caller must free.
+#[no_mangle]
+pub unsafe extern "C" fn autodub_resolve_video_id_by_metadata(
+    title: *const c_char,
+    channel: *const c_char,
+    duration_ms: u64,
+) -> *mut c_char {
+    let t = cstr_to_string(title);
+    let ch = cstr_to_string(channel);
+    match rt().block_on(resolve_video_id_by_metadata(&t, &ch, duration_ms)) {
+        Ok(Some(vid)) => to_c_ptr(&vid),
+        _ => to_c_ptr(""),
+    }
 }
 
 /// Fetches YouTube captions, detects same-language audio/captions, merges cues, and returns JSON.

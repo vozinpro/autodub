@@ -23,6 +23,13 @@ dist/
 node_modules/
 apps/autodub-tauri/src-tauri/gen/
 
+# Android Gradle caches & build outputs
+.gradle/
+**/.gradle/
+apps/autodub-android/build/
+apps/autodub-android/app/build/
+apps/autodub-android/local.properties
+
 # Logs, caches & local model downloads
 *.log
 *.tmp

@@ -35,6 +35,143 @@ pub fn extract_video_id(input: &str) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchCandidate {
+    pub video_id: String,
+    pub title: String,
+    pub channel: String,
+    pub duration_secs: Option<u64>,
+}
+
+pub fn parse_duration_text_secs(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let mut total = 0u64;
+    for p in parts {
+        let val = p.trim().parse::<u64>().ok()?;
+        total = total.saturating_mul(60).saturating_add(val);
+    }
+    Some(total)
+}
+
+fn collect_video_renderers(val: &Value, out: &mut Vec<SearchCandidate>) {
+    match val {
+        Value::Object(map) => {
+            if let Some(vr) = map.get("videoRenderer") {
+                if let Some(vid) = vr.get("videoId").and_then(|v| v.as_str()) {
+                    let title = vr
+                        .pointer("/title/runs/0/text")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| vr.pointer("/title/simpleText").and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .to_string();
+                    let channel = vr
+                        .pointer("/ownerText/runs/0/text")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| vr.pointer("/longBylineText/runs/0/text").and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .to_string();
+                    let dur_text = vr
+                        .pointer("/lengthText/simpleText")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    out.push(SearchCandidate {
+                        video_id: vid.to_string(),
+                        title,
+                        channel,
+                        duration_secs: parse_duration_text_secs(dur_text),
+                    });
+                }
+            }
+            for child in map.values() {
+                if out.len() >= 15 {
+                    break;
+                }
+                collect_video_renderers(child, out);
+            }
+        }
+        Value::Array(arr) => {
+            for child in arr {
+                if out.len() >= 15 {
+                    break;
+                }
+                collect_video_renderers(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn norm_meta(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn pick_best_search_candidate(
+    candidates: &[SearchCandidate],
+    title: &str,
+    channel: &str,
+    duration_ms: u64,
+) -> Option<String> {
+    let tgt_title = norm_meta(title);
+    if tgt_title.is_empty() {
+        return None;
+    }
+    let tgt_channel = norm_meta(channel);
+    let tgt_secs = duration_ms / 1000;
+
+    let mut best: Option<(i32, &str)> = None;
+    for (idx, c) in candidates.iter().enumerate() {
+        let ct = norm_meta(&c.title);
+        let cc = norm_meta(&c.channel);
+        let mut score = 0i32;
+
+        if ct == tgt_title {
+            score += 100;
+        } else if ct.contains(&tgt_title) || tgt_title.contains(&ct) {
+            score += 65;
+        } else {
+            let tgt_words: Vec<&str> = tgt_title.split_whitespace().collect();
+            let hits = tgt_words.iter().filter(|w| w.len() >= 2 && ct.contains(**w)).count();
+            score += ((hits * 50) / tgt_words.len().max(1)) as i32;
+        }
+
+        if !tgt_channel.is_empty() && (cc == tgt_channel || cc.contains(&tgt_channel) || tgt_channel.contains(&cc)) {
+            score += 35;
+        }
+
+        if tgt_secs > 5 {
+            if let Some(cs) = c.duration_secs {
+                let diff = cs.abs_diff(tgt_secs);
+                if diff <= 3 {
+                    score += 55;
+                } else if diff <= 10 {
+                    score += 25;
+                } else if diff > 30 {
+                    score -= 40;
+                }
+            }
+        }
+
+        score -= (idx as i32) * 2;
+        if score >= 50 && best.is_none_or(|(bs, _)| score > bs) {
+            best = Some((score, c.video_id.as_str()));
+        }
+    }
+    best.map(|(_, id)| id.to_string())
+}
+
 fn extract_audio_id_lang(audio_track: &Value) -> String {
     if let Some(raw_id) = audio_track.get("id").and_then(|v| v.as_str()) {
         if let Some(first) = raw_id.split('.').next() {
@@ -296,6 +433,76 @@ pub async fn prewarm_api_key() {
 }
 
 #[cfg(feature = "network")]
+pub async fn resolve_video_id_by_metadata(
+    title: &str,
+    channel: &str,
+    duration_ms: u64,
+) -> Result<Option<String>> {
+    let q_title = title.trim();
+    if q_title.is_empty() {
+        return Ok(None);
+    }
+    let query = if channel.trim().is_empty() {
+        q_title.to_string()
+    } else {
+        format!("{q_title} {}", channel.trim())
+    };
+    let client = yt_http_client();
+    let mut api_key = resolve_innertube_api_key(client, "EvHRQhMX7_w", false).await?;
+    let body = serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": "2.20250312.01.00",
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "query": query
+    });
+
+    let mut resp = client
+        .post(format!(
+            "https://www.youtube.com/youtubei/v1/search?key={}",
+            urlencoding::encode(&api_key)
+        ))
+        .header("Origin", "https://www.youtube.com")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| AutodubError::Network(e.to_string()))?;
+
+    if resp.status().as_u16() == 400 || resp.status().as_u16() == 403 {
+        api_key = resolve_innertube_api_key(client, "EvHRQhMX7_w", true).await?;
+        resp = client
+            .post(format!(
+                "https://www.youtube.com/youtubei/v1/search?key={}",
+                urlencoding::encode(&api_key)
+            ))
+            .header("Origin", "https://www.youtube.com")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AutodubError::Network(e.to_string()))?;
+    }
+
+    if !resp.status().is_success() {
+        return Err(AutodubError::Network(format!(
+            "Innertube search HTTP {}",
+            resp.status()
+        )));
+    }
+
+    let data: Value = resp
+        .json()
+        .await
+        .map_err(|e| AutodubError::ParseError(e.to_string()))?;
+    let mut candidates = Vec::new();
+    collect_video_renderers(&data, &mut candidates);
+    Ok(pick_best_search_candidate(&candidates, title, channel, duration_ms))
+}
+
+#[cfg(feature = "network")]
 pub async fn fetch_youtube_captions(
     video_url_or_id: &str,
     target_lang: &str,
@@ -412,5 +619,34 @@ mod tests {
         );
         assert_eq!(extract_video_id("EvHRQhMX7_w"), Some("EvHRQhMX7_w".into()));
         assert_eq!(extract_video_id("not-a-youtube-url"), None);
+    }
+
+    #[test]
+    fn resolves_best_search_candidate_by_title_channel_and_duration() {
+        assert_eq!(parse_duration_text_secs("1:07:05"), Some(4025));
+        assert_eq!(parse_duration_text_secs("12:34"), Some(754));
+        let candidates = vec![
+            SearchCandidate {
+                video_id: "shortClip99".into(),
+                title: "Imitation Learning Summary".into(),
+                channel: "Random".into(),
+                duration_secs: Some(120),
+            },
+            SearchCandidate {
+                video_id: "WxRDyObrm_M".into(),
+                title: "Stanford CS224R Deep Reinforcement Learning | Spring 2025 | Lecture 2: Imitation Learning".into(),
+                channel: "Stanford Online".into(),
+                duration_secs: Some(4025),
+            },
+        ];
+        assert_eq!(
+            pick_best_search_candidate(
+                &candidates,
+                "Stanford CS224R Deep Reinforcement Learning | Spring 2025 | Lecture 2: Imitation Learning",
+                "Stanford Online",
+                4_025_001
+            ),
+            Some("WxRDyObrm_M".into())
+        );
     }
 }

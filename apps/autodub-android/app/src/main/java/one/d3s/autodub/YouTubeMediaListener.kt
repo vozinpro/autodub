@@ -1,0 +1,122 @@
+package one.d3s.autodub
+
+import android.content.ComponentName
+import android.content.Context
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.os.SystemClock
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class ActiveMediaSnapshot(
+    val detected: Boolean = false,
+    val packageName: String = "",
+    val title: String = "",
+    val channel: String = "",
+    val durationMs: Long = 0L,
+    val positionMs: Long = 0L,
+    val isPlaying: Boolean = false
+)
+
+object MediaTracker {
+    private val YOUTUBE_PACKAGES = setOf(
+        "com.google.android.youtube",
+        "app.revanced.android.youtube",
+        "app.rvx.android.youtube",
+        "com.vanced.android.youtube",
+        "com.android.chrome",
+        "com.microsoft.emmx",
+        "org.mozilla.firefox",
+        "com.brave.browser"
+    )
+
+    private val _media = MutableStateFlow(ActiveMediaSnapshot())
+    val media: StateFlow<ActiveMediaSnapshot> = _media.asStateFlow()
+
+    fun isListenerEnabled(context: Context): Boolean {
+        return NotificationManagerCompat.getEnabledListenerPackages(context)
+            .contains(context.packageName)
+    }
+
+    fun poll(context: Context): ActiveMediaSnapshot {
+        val snap = runCatching {
+            val mgr = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+                ?: return ActiveMediaSnapshot()
+            val comp = ComponentName(context, YouTubeMediaListener::class.java)
+            val controllers = mgr.getActiveSessions(comp)
+            pickBestYouTubeController(controllers)
+        }.getOrDefault(ActiveMediaSnapshot())
+        _media.value = snap
+        return snap
+    }
+
+    private fun pickBestYouTubeController(controllers: List<MediaController>): ActiveMediaSnapshot {
+        var bestScore = -1
+        var best = ActiveMediaSnapshot()
+
+        for (c in controllers) {
+            val pkg = c.packageName.orEmpty().lowercase()
+            if (pkg !in YOUTUBE_PACKAGES) continue
+
+            val meta = c.metadata
+            val pb = c.playbackState
+            val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
+            val channel = (meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_AUTHOR)
+                ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)).orEmpty().trim()
+            val dur = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
+            val stateCode = pb?.state ?: PlaybackState.STATE_NONE
+            val playing = stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING
+            val isYtApp = pkg.contains("youtube")
+
+            val basePos = pb?.position?.coerceAtLeast(0L) ?: 0L
+            val pos = if (playing && pb != null && pb.lastPositionUpdateTime > 0L) {
+                val elapsed = (SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime).coerceIn(0L, 120_000L)
+                val speed = pb.playbackSpeed.takeIf { it > 0.2f && it < 4f } ?: 1.0f
+                (basePos + (elapsed * speed).toLong()).let { p -> if (dur > 0L) p.coerceAtMost(dur) else p }
+            } else {
+                basePos
+            }
+
+            val score = (if (playing) 100 else 0) +
+                (if (isYtApp) 40 else 0) +
+                (if (title.isNotEmpty()) 10 else 0) +
+                (if (dur > 10_000L) 5 else 0)
+
+            if (score > bestScore) {
+                bestScore = score
+                best = ActiveMediaSnapshot(
+                    detected = true,
+                    packageName = pkg,
+                    title = title,
+                    channel = channel,
+                    durationMs = dur,
+                    positionMs = pos,
+                    isPlaying = stateCode == PlaybackState.STATE_PLAYING
+                )
+            }
+        }
+        return best
+    }
+}
+
+class YouTubeMediaListener : NotificationListenerService() {
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        MediaTracker.poll(applicationContext)
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        MediaTracker.poll(applicationContext)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        MediaTracker.poll(applicationContext)
+    }
+}

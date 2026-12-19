@@ -19,6 +19,13 @@ char *autodub_supported_languages_json(void);
 /** Extracts YouTube video ID from URL, or "" if invalid. Caller must free. */
 char *autodub_extract_video_id(const char *url);
 
+/** Resolves YouTube video ID by title + channel + duration_ms via YouTube search, or "". Caller must free. */
+char *autodub_resolve_video_id_by_metadata(
+    const char *title,
+    const char *channel,
+    uint64_t duration_ms
+);
+
 /** Fetches YouTube captions, merges cues, checks same-language skip, returns JSON. Caller must free. */
 char *autodub_load_video_session_json(
     const char *video_id_or_url,

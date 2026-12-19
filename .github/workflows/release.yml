@@ -57,8 +57,46 @@ jobs:
           name: win-${{ matrix.arch }}
           path: upload/${{ matrix.asset_name }}
 
+  build-android:
+    needs: test-workspace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: android-actions/setup-android@v3
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Rust FFI JNI libraries
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          cargo install cargo-ndk --locked
+          mkdir -p apps/autodub-android/app/src/main/jniLibs
+          cargo ndk -t arm64-v8a -t armeabi-v7a -o apps/autodub-android/app/src/main/jniLibs build -p autodub-ffi --release
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build Android APK
+        working-directory: apps/autodub-android
+        run: gradle assembleRelease --no-daemon
+      - name: Stage APK artifact
+        shell: bash
+        run: |
+          mkdir -p upload
+          cp apps/autodub-android/app/build/outputs/apk/release/app-release.apk upload/AutoDubTranslate-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: upload/AutoDubTranslate-android.apk
+
   publish-release:
-    needs: build-windows
+    needs: [build-windows, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -84,11 +122,15 @@ jobs:
             $armHash = (Get-FileHash "release-assets/AutoDubTranslate-win-arm64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
             $assets["windows-aarch64"] = @{ url = "$baseUrl/AutoDubTranslate-win-arm64.exe"; sha256 = $armHash }
           }
+          if (Test-Path "release-assets/AutoDubTranslate-android.apk") {
+            $apkHash = (Get-FileHash "release-assets/AutoDubTranslate-android.apk" -Algorithm SHA256).Hash.ToLowerInvariant()
+            $assets["android"] = @{ url = "$baseUrl/AutoDubTranslate-android.apk"; sha256 = $apkHash }
+          }
 
           $manifest = @{
             version = $ver
             pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            notes = "Auto Dub Translate $tag (Windows ARM64 & x64)"
+            notes = "Auto Dub Translate $tag (Windows ARM64 & x64 + Android APK)"
             assets = $assets
           } | ConvertTo-Json -Depth 5
           $manifest | Out-File -FilePath "release-assets/latest.json" -Encoding utf8
@@ -100,4 +142,5 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/AutoDubTranslate-win-*.exe
+            release-assets/AutoDubTranslate-android.apk
             release-assets/latest.json

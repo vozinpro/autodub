@@ -3012,6 +3012,14 @@ pub fn run() {
                 }
             }
 
+            if std::env::args().any(|a| a == "--show") {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            }
+
             start_background_daemon(app.handle().clone(), shared_setup.clone());
             Ok(())
         })

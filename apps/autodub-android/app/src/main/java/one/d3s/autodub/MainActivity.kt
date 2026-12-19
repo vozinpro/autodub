@@ -13,8 +13,15 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,10 +112,23 @@ class MainActivity : ComponentActivity() {
             }
             val allGranted = notifGranted && canDrawOverlays && mediaListenerEnabled
             var wizardPassed by remember { mutableStateOf(allGranted) }
+            var highlightDubLang by remember { mutableStateOf(false) }
             var notifPromptedOnce by remember { mutableStateOf(false) }
             var waitPermJob by remember { mutableStateOf<Job?>(null) }
             if (!allGranted) {
                 wizardPassed = false
+            }
+
+            fun completeWizardTransition() {
+                if (!wizardPassed) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        PrefsStore.strings().readyNotification,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    wizardPassed = true
+                    highlightDubLang = true
+                }
             }
 
             fun syncPermissionsNow() {
@@ -117,14 +140,7 @@ class MainActivity : ComponentActivity() {
                 mediaListenerEnabled = m
                 if (n && o && m) {
                     SubtitleOverlayService.start(this@MainActivity)
-                    if (!wizardPassed) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            PrefsStore.strings().readyNotification,
-                            Toast.LENGTH_LONG
-                        ).show()
-                        wizardPassed = true
-                    }
+                    completeWizardTransition()
                 }
             }
 
@@ -216,12 +232,7 @@ class MainActivity : ComponentActivity() {
                             onFinish = {
                                 if (MediaTracker.hasAllRequiredPermissions(this@MainActivity)) {
                                     SubtitleOverlayService.start(this@MainActivity)
-                                    Toast.makeText(
-                                        this@MainActivity,
-                                        PrefsStore.strings().readyNotification,
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                    wizardPassed = true
+                                    completeWizardTransition()
                                 }
                             }
                         )
@@ -230,6 +241,8 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             canDrawOverlays = canDrawOverlays,
                             mediaListenerEnabled = mediaListenerEnabled,
+                            highlightDubLang = highlightDubLang,
+                            onDismissDubLangHighlight = { highlightDubLang = false },
                             onGrantOverlay = {
                                 startActivity(
                                     Intent(
@@ -496,11 +509,14 @@ private fun WizardStepCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AutoDubScreen(
     state: DubUiState,
     canDrawOverlays: Boolean,
     mediaListenerEnabled: Boolean,
+    highlightDubLang: Boolean,
+    onDismissDubLangHighlight: () -> Unit,
     onGrantOverlay: () -> Unit,
     onGrantMediaListener: () -> Unit,
     onOpenYoutube: () -> Unit,
@@ -649,14 +665,82 @@ private fun AutoDubScreen(
                 )
             }
 
+            val langBringIntoView = remember { BringIntoViewRequester() }
+            val pulseAlpha = if (highlightDubLang) {
+                val transition = rememberInfiniteTransition(label = "dubLangPulse")
+                transition.animateFloat(
+                    initialValue = 0.25f,
+                    targetValue = 1.0f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 600),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "dubLangPulseAlpha"
+                ).value
+            } else {
+                0f
+            }
+
+            LaunchedEffect(highlightDubLang) {
+                if (highlightDubLang) {
+                    delay(250)
+                    runCatching { langBringIntoView.bringIntoView() }
+                    delay(15_000)
+                    onDismissDubLangHighlight()
+                }
+            }
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(langBringIntoView)
+                    .then(
+                        if (highlightDubLang) {
+                            Modifier
+                                .background(
+                                    Color(0xFF30D158).copy(alpha = pulseAlpha * 0.16f),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .border(
+                                    1.5.dp,
+                                    Color(0xFF30D158).copy(alpha = pulseAlpha),
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        } else {
+                            Modifier
+                        }
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(s.targetLangLabel, color = Color.White, fontSize = 14.sp)
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        s.targetLangLabel,
+                        color = if (highlightDubLang) Color(0xFF86EFAC) else Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = if (highlightDubLang) FontWeight.Bold else FontWeight.Normal
+                    )
+                    if (highlightDubLang) {
+                        Text(
+                            s.dubLangHighlightHint,
+                            color = Color(0xFF86EFAC),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
                 Column {
-                    OutlinedButton(onClick = { langExpanded = true }) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismissDubLangHighlight()
+                            langExpanded = true
+                        },
+                        border = if (highlightDubLang) {
+                            BorderStroke(1.5.dp, Color(0xFF30D158).copy(alpha = pulseAlpha))
+                        } else {
+                            BorderStroke(1.dp, Color(0xFF4B5563))
+                        }
+                    ) {
                         val label = state.languages.firstOrNull { it.code == state.prefs.targetLang }?.nativeName
                             ?: state.prefs.targetLang
                         Text(label, color = Color.White)
@@ -670,6 +754,7 @@ private fun AutoDubScreen(
                                 text = { Text("${lang.nativeName} (${lang.code})") },
                                 onClick = {
                                     langExpanded = false
+                                    onDismissDubLangHighlight()
                                     AutoDubEngine.updatePrefs { it.copy(targetLang = lang.code) }
                                 }
                             )

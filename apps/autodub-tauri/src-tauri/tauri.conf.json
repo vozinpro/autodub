@@ -25,7 +25,7 @@
         "title": "Auto Dub Subtitle",
         "url": "overlay.html",
         "width": 820,
-        "height": 152,
+        "height": 164,
         "minWidth": 340,
         "minHeight": 88,
         "resizable": true,

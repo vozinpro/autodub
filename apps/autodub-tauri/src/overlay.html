@@ -30,14 +30,16 @@
       </div>
     </div>
 
-    <div id="calibPill" class="calib-pill" aria-live="polite">
-      <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span id="calibCheck" class="calib-check" aria-hidden="true">✓</span>
-      <span id="calibText" class="calib-text"></span>
-      <span class="calib-track"><span id="calibFill" class="calib-fill"></span></span>
+    <div class="sub-body" data-tauri-drag-region>
+      <div id="calibPill" class="calib-pill" aria-live="polite">
+        <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span id="calibCheck" class="calib-check" aria-hidden="true">✓</span>
+        <span id="calibText" class="calib-text"></span>
+        <span class="calib-track"><span id="calibFill" class="calib-fill"></span></span>
+      </div>
+      <div id="overlaySubTr" class="sub-tr" data-tauri-drag-region></div>
+      <div id="overlaySubSrc" class="sub-src" data-tauri-drag-region></div>
     </div>
-    <div id="overlaySubTr" class="sub-tr" data-tauri-drag-region></div>
-    <div id="overlaySubSrc" class="sub-src" data-tauri-drag-region></div>
   </div>
   <script src="overlay.js"></script>
 </body>

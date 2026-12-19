@@ -757,7 +757,7 @@ fn should_show_overlay(rt: &DaemonRuntime) -> bool {
         return false;
     }
     let playing_now = if rt.browser.smtc_present {
-        rt.browser.is_playing
+        rt.browser.is_playing || (rt.browser.audio_active && rt.browser.audio_peak > 0.003)
     } else {
         rt.browser.audio_active
     };
@@ -883,11 +883,11 @@ fn sync_overlay_placement(app: &AppHandle, shared: &AppSharedState) {
     let cur_size = overlay.outer_size().ok();
     let cur_pos = overlay.outer_position().ok();
     let scale = overlay.scale_factor().unwrap_or(1.0).clamp(1.0, 3.0);
-    let default_h = (140.0 * scale).round() as i32;
+    let default_h = (164.0 * scale).round() as i32;
     let base_h = cur_size
         .map(|s| s.height as i32)
         .unwrap_or(default_h)
-        .clamp((96.0 * scale).round() as i32, (220.0 * scale).round() as i32);
+        .clamp((116.0 * scale).round() as i32, (240.0 * scale).round() as i32);
 
     let desired = {
         let Ok(mut rt) = shared.runtime.lock() else {
@@ -2071,10 +2071,10 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                         .and_then(|t| rt.title_to_video_id.get(t).cloned())
                 });
 
-                // Authoritative Play vs Pause: trust SMTC PlaybackStatus whenever present;
-                // only fall back to real WASAPI waveform peak when SMTC session isn't published.
+                // Authoritative Play vs Pause: combine SMTC PlaybackStatus with live browser WASAPI
+                // waveform peak so pressing Play activates subtitles immediately even if SMTC lags.
                 let playing_now = if media.smtc_present {
-                    media.is_playing
+                    media.is_playing || (media.audio_active && media.audio_peak > 0.003)
                 } else {
                     media.audio_active
                 };

@@ -883,7 +883,7 @@ fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSna
         got?
     };
     let count = sessions.Size().unwrap_or(0);
-    let mut best: Option<((u8, u8, u8), SmtcSnapshot)> = None;
+    let mut best: Option<((u8, u8, u8, u8, u8), SmtcSnapshot)> = None;
 
     for i in 0..count {
         let Ok(session) = sessions.GetAt(i) else {
@@ -940,10 +940,14 @@ fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSna
             (0, 0)
         };
 
+        let is_yt_app = app.contains("youtube");
+        let is_real_media = duration_ms > 10_000 || (!title.is_empty() && title != "Microsoft Edge");
         let score = (
+            u8::from(is_yt_app && is_playing),
+            u8::from(is_playing && is_real_media),
+            u8::from(is_yt_app),
+            u8::from(is_real_media),
             u8::from(is_playing),
-            u8::from(app.contains("youtube")),
-            u8::from(!title.is_empty()),
         );
         let snap = SmtcSnapshot {
             app,

@@ -723,20 +723,26 @@ fn is_video_visible_and_unoccluded(
     caches: &mut PersistentComCaches,
     target_hwnd: HWND,
     rect: Option<&VideoViewportRect>,
-) -> bool {
+) -> (bool, String) {
     if target_hwnd.0.is_null() {
-        return false;
+        return (false, "null_hwnd".into());
     }
     unsafe {
-        if !IsWindowVisible(target_hwnd).as_bool() || IsIconic(target_hwnd).as_bool() {
-            return false;
+        if !IsWindowVisible(target_hwnd).as_bool() {
+            return (false, "win_hidden".into());
+        }
+        if IsIconic(target_hwnd).as_bool() {
+            return (false, "minimized".into());
         }
     }
-    if window_cloaked(target_hwnd) || !caches.is_hwnd_on_current_desktop(target_hwnd) {
-        return false;
+    if window_cloaked(target_hwnd) {
+        return (false, "cloaked".into());
+    }
+    if !caches.is_hwnd_on_current_desktop(target_hwnd) {
+        return (false, "other_desktop".into());
     }
     let Some(r) = rect else {
-        return false;
+        return (false, "no_rect".into());
     };
     let (bl, bt, br, bb) = if r.is_fullscreen {
         (r.monitor_left, r.monitor_top, r.monitor_right, r.monitor_bottom)
@@ -748,11 +754,11 @@ fn is_video_visible_and_unoccluded(
     let vis_r = r.right.min(br);
     let vis_b = r.bottom.min(bb);
     if (vis_r - vis_l) < 160 || (vis_b - vis_t) < 90 {
-        return false;
+        return (false, format!("offscreen({},{},{},{})", vis_l, vis_t, vis_r, vis_b));
     }
 
     let my_pid = std::process::id();
-    let mut occluders: Vec<RECT> = Vec::new();
+    let mut occluders: Vec<(RECT, String)> = Vec::new();
     let mut cur = unsafe { GetWindow(target_hwnd, GW_HWNDPREV) };
     let mut steps = 0usize;
     while let Ok(w) = cur {
@@ -763,7 +769,7 @@ fn is_video_visible_and_unoccluded(
         cur = unsafe { GetWindow(w, GW_HWNDPREV) };
 
         let visible = unsafe { IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() };
-        if !visible || window_cloaked(w) {
+        if !visible || window_cloaked(w) || !caches.is_hwnd_on_current_desktop(w) {
             continue;
         }
         let mut pid = 0u32;
@@ -794,10 +800,16 @@ fn is_video_visible_and_unoccluded(
         if wr.right <= vis_l || wr.left >= vis_r || wr.bottom <= vis_t || wr.top >= vis_b {
             continue;
         }
-        occluders.push(wr);
+        occluders.push((wr, cls));
     }
 
-    !is_rect_occluded_by_windows((vis_l, vis_t, vis_r, vis_b), &occluders)
+    let rects: Vec<RECT> = occluders.iter().map(|(r, _)| *r).collect();
+    if is_rect_occluded_by_windows((vis_l, vis_t, vis_r, vis_b), &rects) {
+        let names: Vec<&str> = occluders.iter().map(|(_, c)| c.as_str()).take(3).collect();
+        (false, format!("occluded({})", names.join("+")))
+    } else {
+        (true, "ok".into())
+    }
 }
 
 struct SmtcSnapshot {
@@ -1101,7 +1113,9 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     if let Some(h) = matched_hwnd {
         LAST_YOUTUBE_HWND.store(h.0 as isize, Ordering::SeqCst);
         out.video_rect = caches.resolve_video_rect(h, true);
-        out.video_visible = is_video_visible_and_unoccluded(caches, h, out.video_rect.as_ref());
+        let (vvis, vdbg) = is_video_visible_and_unoccluded(caches, h, out.video_rect.as_ref());
+        out.video_visible = vvis;
+        out.video_vis_debug = vdbg;
     } else if let Some(first_win) = windows.first() {
         out.on_current_desktop = caches.is_hwnd_on_current_desktop(first_win.hwnd);
         LAST_YOUTUBE_HWND.store(first_win.hwnd.0 as isize, Ordering::SeqCst);
@@ -1113,13 +1127,18 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
         }
         if out.video_id.is_some() || first_win.title.to_lowercase().contains("youtube") {
             out.video_rect = caches.resolve_video_rect(first_win.hwnd, true);
-            out.video_visible =
+            let (vvis, vdbg) =
                 is_video_visible_and_unoccluded(caches, first_win.hwnd, out.video_rect.as_ref());
+            out.video_visible = vvis;
+            out.video_vis_debug = vdbg;
+        } else {
+            out.video_vis_debug = "tab_not_yt".into();
         }
     } else {
         LAST_YOUTUBE_HWND.store(0, Ordering::SeqCst);
         caches.cached_win_rect = None;
         caches.cached_video_rect = None;
+        out.video_vis_debug = "no_browser_win".into();
     }
 
     let _ = std::mem::size_of::<BSTR>();
@@ -1158,8 +1177,8 @@ fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     } else {
         caches.resolve_video_rect(last_hwnd, false)
     };
-    let video_visible = if switched_tab {
-        false
+    let (video_visible, video_vis_debug) = if switched_tab {
+        (false, "switched_tab".into())
     } else {
         is_video_visible_and_unoccluded(caches, last_hwnd, video_rect.as_ref())
     };
@@ -1168,6 +1187,7 @@ fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrows
         audio_peak,
         on_current_desktop: caches.is_hwnd_on_current_desktop(last_hwnd),
         video_visible,
+        video_vis_debug,
         video_rect,
         ..Default::default()
     };

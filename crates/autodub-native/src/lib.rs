@@ -50,6 +50,8 @@ pub struct DetectedBrowserMedia {
     #[serde(default)]
     pub video_visible: bool,
     #[serde(default)]
+    pub video_vis_debug: String,
+    #[serde(default)]
     pub video_rect: Option<VideoViewportRect>,
 }
 

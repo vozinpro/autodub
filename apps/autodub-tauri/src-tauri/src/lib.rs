@@ -2502,11 +2502,14 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                 last_emit = Instant::now();
                 let snap = shared.snapshot();
                 let summary = format!(
-                    "det={} play={} vid={:?} desktop={} ov={} phase={}",
+                    "det={} play={} vid={:?} desktop={} vvis={}({}) stage={} ov={} phase={}",
                     snap.browser.detected,
                     if snap.browser.smtc_present { snap.browser.is_playing } else { snap.browser.audio_active },
                     snap.browser.video_id,
                     snap.browser.on_current_desktop,
+                    snap.browser.video_visible,
+                    snap.browser.video_vis_debug,
+                    snap.overlay_stage,
                     overlay_should_show,
                     snap.phase
                 );

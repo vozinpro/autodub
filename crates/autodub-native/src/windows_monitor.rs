@@ -44,7 +44,14 @@ use windows::Win32::UI::Accessibility::{
     UIA_AutomationIdPropertyId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
     UIA_EditControlTypeId, UIA_ValuePatternId,
 };
-use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+    REG_OPTION_NON_VOLATILE, REG_SZ,
+};
+use windows::Win32::UI::Shell::{
+    IVirtualDesktopManager, SetCurrentProcessExplicitAppUserModelID, ShellExecuteW,
+    VirtualDesktopManager,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
     GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
@@ -1262,6 +1269,110 @@ pub fn detect_system_locale() -> String {
     "en-US".to_string()
 }
 
+fn escape_xml_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 16);
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn reg_write_hkcu_string(subkey: &str, name: &str, value: &str) -> Result<(), String> {
+    let mut hkey = HKEY::default();
+    let subkey_w = HSTRING::from(subkey);
+    let rc = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &subkey_w,
+            Some(0),
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut hkey,
+            None,
+        )
+    };
+    if rc.is_err() {
+        return Err(format!("RegCreateKeyExW failed: {:?}", rc));
+    }
+    let mut wide: Vec<u16> = value.encode_utf16().collect();
+    wide.push(0);
+    let bytes = unsafe {
+        std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * std::mem::size_of::<u16>())
+    };
+    let name_w = HSTRING::from(name);
+    let rc2 = unsafe { RegSetValueExW(hkey, &name_w, Some(0), REG_SZ, Some(bytes)) };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if rc2.is_err() {
+        return Err(format!("RegSetValueExW failed: {:?}", rc2));
+    }
+    Ok(())
+}
+
+/// Registers an unpackaged Win32 AppUserModelId under HKCU and displays a native Windows Toast.
+pub fn show_system_toast(
+    app_id: &str,
+    app_name: &str,
+    icon_path: Option<&Path>,
+    title: &str,
+    body: &str,
+) -> Result<(), String> {
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        unsafe {
+            let _ = SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id));
+        }
+        let subkey = format!("Software\\Classes\\AppUserModelId\\{app_id}");
+        let _ = reg_write_hkcu_string(&subkey, "DisplayName", app_name);
+        if let Some(p) = icon_path {
+            if p.exists() {
+                let _ = reg_write_hkcu_string(&subkey, "IconUri", &p.to_string_lossy());
+            }
+        }
+    });
+
+    let icon_xml = icon_path
+        .filter(|p| p.exists())
+        .map(|p| {
+            format!(
+                "<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"{}\"/>",
+                escape_xml_text(&p.to_string_lossy())
+            )
+        })
+        .unwrap_or_default();
+
+    let xml_str = format!(
+        "<toast><visual><binding template=\"ToastGeneric\">{icon_xml}<text>{}</text><text>{}</text></binding></visual></toast>",
+        escape_xml_text(title),
+        escape_xml_text(body),
+    );
+
+    let doc = XmlDocument::new().map_err(|e| format!("XmlDocument::new failed: {e}"))?;
+    doc.LoadXml(&HSTRING::from(xml_str))
+        .map_err(|e| format!("XmlDocument::LoadXml failed: {e}"))?;
+    let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))
+        .map_err(|e| format!("CreateToastNotifierWithId failed: {e}"))?;
+    let toast = ToastNotification::CreateToastNotification(&doc)
+        .map_err(|e| format!("CreateToastNotification failed: {e}"))?;
+    notifier
+        .Show(&toast)
+        .map_err(|e| format!("Toast Show failed: {e}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1351,6 +1462,12 @@ mod tests {
                 bottom: 1080
             }]
         ));
+    }
+
+    #[test]
+    fn escapes_toast_xml_safely() {
+        let escaped = escape_xml_text("Auto & Dub <\"v0.1\"> 'test'");
+        assert_eq!(escaped, "Auto &amp; Dub &lt;&quot;v0.1&quot;&gt; &apos;test&apos;");
     }
 
     #[test]

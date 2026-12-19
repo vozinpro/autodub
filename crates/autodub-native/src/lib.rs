@@ -68,7 +68,8 @@ pub struct LoopbackMonitorStatus {
 pub use windows_monitor::{
     acquire_single_instance, attach_worker_to_kill_job, detect_browser_media, detect_playback_fast,
     detect_system_locale, is_pid_alive, open_external_url, restore_excluded_worker_volume,
-    set_browser_ducking, set_excluded_worker_pid, SingleInstanceGuard, WorkerJobGuard,
+    set_browser_ducking, set_excluded_worker_pid, show_system_toast, SingleInstanceGuard,
+    WorkerJobGuard,
 };
 
 #[cfg(not(target_os = "windows"))]
@@ -98,6 +99,17 @@ pub fn set_excluded_worker_pid(_pid: u32) {}
 #[cfg(not(target_os = "windows"))]
 pub fn open_external_url(_url: &str) -> Result<(), String> {
     Err("Unsupported platform".to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn show_system_toast(
+    _app_id: &str,
+    _app_name: &str,
+    _icon_path: Option<&std::path::Path>,
+    _title: &str,
+    _body: &str,
+) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]

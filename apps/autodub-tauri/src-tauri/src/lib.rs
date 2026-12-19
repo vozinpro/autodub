@@ -26,14 +26,135 @@ use autodub_native::{
     local_llm::LocalLlmManager,
     loopback_vad::{LoopbackFallbackMonitor, LoopbackUtterance},
     piper_tts::{ensure_piper_vi_installed, is_piper_vi_installed},
-    set_browser_ducking,
+    set_browser_ducking, show_system_toast,
     stt_onnx::{ensure_stt_installed, is_stt_installed, stt_matches_target_lang, LocalSttEngine},
     tts_engine::{has_offline_voice_available, NativeTtsPlayer},
     DetectedBrowserMedia, LoopbackMonitorStatus, SingleInstanceGuard, VideoViewportRect,
 };
 
+const APP_AUMID: &str = "one.d3s.autodub";
+const TRAY_ID: &str = "main-tray";
+
+struct TrayLocalizedTexts {
+    tooltip_init: &'static str,
+    tooltip_ready: &'static str,
+    toast_init_title: &'static str,
+    toast_init_body: &'static str,
+    toast_ready_title: &'static str,
+    toast_ready_body: &'static str,
+}
+
+fn localized_tray_texts(ui_lang: &str) -> TrayLocalizedTexts {
+    match ui_lang {
+        "vi" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — Đang khởi tạo & cài đặt mô hình...",
+            tooltip_ready: "Auto Dub Translate — Đã sẵn sàng (Mở YouTube để trải nghiệm)",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "Đang chạy ngầm ở khay hệ thống & chuẩn bị mô hình...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto dub đã sẵn sàng, hãy mở youtube để trải nghiệm!",
+        },
+        "ja" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — 初期化およびモデルを準備中...",
+            tooltip_ready: "Auto Dub Translate — 準備完了 (YouTubeを開いて体験)",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "トレイで起動し、モデルと環境を準備しています...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto Dub の準備が整いました。YouTube を開いて体験してください！",
+        },
+        "ko" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — 초기화 및 모델 설정 중...",
+            tooltip_ready: "Auto Dub Translate — 준비 완료 (YouTube에서 바로 체험)",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "시스템 트레이에서 초기화 및 모델을 준비하고 있습니다...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto Dub이 준비되었습니다. YouTube를 열어 체험해 보세요!",
+        },
+        "zh-CN" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — 正在初始化并准备模型...",
+            tooltip_ready: "Auto Dub Translate — 已就绪（打开 YouTube 立即体验）",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "正在系统托盘后台初始化并配置模型...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto Dub 已就绪，打开 YouTube 立即体验！",
+        },
+        "zh-TW" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — 正在初始化並準備模型...",
+            tooltip_ready: "Auto Dub Translate — 已就緒（開啟 YouTube 立即體驗）",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "正在系統匣背景初始化並配置模型...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto Dub 已就緒，開啟 YouTube 立即體驗！",
+        },
+        "fr" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — Initialisation et préparation des modèles...",
+            tooltip_ready: "Auto Dub Translate — Prêt (ouvrez YouTube pour en profiter)",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "Démarrage dans la barre système et préparation des modèles...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto Dub est prêt — ouvrez YouTube pour en profiter !",
+        },
+        "de" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — Initialisierung & Modelle werden vorbereitet...",
+            tooltip_ready: "Auto Dub Translate — Bereit (YouTube öffnen zum Starten)",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "Start im Infobereich & Modelle werden eingerichtet...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto Dub ist bereit — öffnen Sie YouTube, um es zu erleben!",
+        },
+        "es" => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — Inicializando y preparando modelos...",
+            tooltip_ready: "Auto Dub Translate — Listo (abre YouTube para disfrutarlo)",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "Iniciando en la bandeja del sistema y preparando modelos...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "¡Auto Dub está listo! Abre YouTube para disfrutarlo.",
+        },
+        _ => TrayLocalizedTexts {
+            tooltip_init: "Auto Dub Translate — Initializing & setting up models...",
+            tooltip_ready: "Auto Dub Translate — Ready (Open YouTube to experience)",
+            toast_init_title: "Auto Dub Translate",
+            toast_init_body: "Running in the system tray & preparing models...",
+            toast_ready_title: "Auto Dub Translate",
+            toast_ready_body: "Auto Dub is ready — open YouTube to experience it!",
+        },
+    }
+}
+
+fn ensure_toast_icon_file() -> Option<PathBuf> {
+    const ICON_BYTES: &[u8] = include_bytes!("../icons/128x128.png");
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = base.join("AutoDubTranslate");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("app_icon.png");
+    let up_to_date = std::fs::metadata(&path)
+        .map(|m| m.len() == ICON_BYTES.len() as u64)
+        .unwrap_or(false);
+    if !up_to_date {
+        let _ = std::fs::write(&path, ICON_BYTES);
+    }
+    Some(path)
+}
+
+fn send_tray_toast(title: &'static str, body: &'static str) {
+    let icon_path = ensure_toast_icon_file();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = show_system_toast(APP_AUMID, "Auto Dub Translate", icon_path.as_deref(), title, body) {
+            log_daemon_line(&format!("toast notification skipped: {err}"));
+        }
+    });
+}
+
+fn update_tray_tooltip(app: &AppHandle, text: &str) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(text));
+    }
+}
+
 fn default_overlay_opacity() -> f32 {
-    0.78
+    0.80
 }
 
 fn default_true() -> bool {
@@ -995,11 +1116,10 @@ fn spawn_stt_installer(app: AppHandle, shared: AppSharedState) {
     });
 }
 
-#[tauri::command]
-fn update_auto_config(
+fn apply_config_update(
     config: AutoMonitorConfig,
-    app: AppHandle,
-    state: State<'_, AppSharedState>,
+    app: &AppHandle,
+    state: &AppSharedState,
 ) -> AutoDubStatusSnapshot {
     let mut should_reload = false;
     let mut should_install_piper = false;
@@ -1086,7 +1206,7 @@ fn update_auto_config(
     }
 
     if should_install_piper {
-        spawn_piper_installer(app.clone(), state.inner().clone());
+        spawn_piper_installer(app.clone(), state.clone());
     } else if should_warmup_piper {
         let tts = state.tts.clone();
         tauri::async_runtime::spawn(async move {
@@ -1113,7 +1233,7 @@ fn update_auto_config(
 
     if config.loopback_fallback_enabled {
         if !is_stt_installed() {
-            spawn_stt_installer(app.clone(), state.inner().clone());
+            spawn_stt_installer(app.clone(), state.clone());
         }
         let _ = state.loopback.start();
     } else {
@@ -1127,10 +1247,49 @@ fn update_auto_config(
     }
 
     state.persist_now();
-    sync_overlay_visibility(&app, state.inner());
+    sync_overlay_visibility(app, state);
     let snap = state.snapshot();
     let _ = app.emit("autodub-status", snap.clone());
     snap
+}
+
+#[tauri::command]
+fn update_auto_config(
+    config: AutoMonitorConfig,
+    app: AppHandle,
+    state: State<'_, AppSharedState>,
+) -> AutoDubStatusSnapshot {
+    apply_config_update(config, &app, state.inner())
+}
+
+#[tauri::command]
+fn set_overlay_quick_options(
+    target_lang: Option<String>,
+    voice_pref: Option<String>,
+    voice_enabled: Option<bool>,
+    app: AppHandle,
+    state: State<'_, AppSharedState>,
+) -> AutoDubStatusSnapshot {
+    let mut cfg = state
+        .runtime
+        .lock()
+        .expect("runtime mutex poisoned")
+        .config
+        .clone();
+    if let Some(lang) = target_lang {
+        if !lang.trim().is_empty() {
+            cfg.target_lang = lang;
+        }
+    }
+    if let Some(vp) = voice_pref {
+        if !vp.trim().is_empty() {
+            cfg.voice_pref = vp;
+        }
+    }
+    if let Some(ve) = voice_enabled {
+        cfg.voice_enabled = ve;
+    }
+    apply_config_update(cfg, &app, state.inner())
 }
 
 #[tauri::command]
@@ -1678,11 +1837,23 @@ fn start_stt_loopback_worker(
 fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
     tauri::async_runtime::spawn(async move {
         log_daemon_line("background daemon started (YouTube focus mode)");
+        let (ui_lang_pref, target_lang_init, need_stt_init) = {
+            let rt = shared.runtime.lock().expect("runtime mutex poisoned");
+            (
+                rt.config.ui_lang.clone(),
+                rt.config.target_lang.clone(),
+                rt.config.loopback_fallback_enabled && !is_stt_installed(),
+            )
+        };
+        let ui_lang = resolve_ui_lang(&ui_lang_pref);
+        let texts = localized_tray_texts(&ui_lang);
+        update_tray_tooltip(&app, texts.tooltip_init);
+        send_tray_toast(texts.toast_init_title, texts.toast_init_body);
+
         shared.tts.prewarm();
-        let tr_prewarm = shared.translator.clone();
-        tauri::async_runtime::spawn(async move {
-            tr_prewarm.prewarm().await;
-        });
+
+        let app_setup = app.clone();
+        let sh_setup = shared.clone();
         let llm_mgr = shared.local_llm.clone();
         let tr_llm = shared.translator.clone();
         tauri::async_runtime::spawn(async move {
@@ -1691,8 +1862,60 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                 tr_llm.set_local_llm(Some(ep));
             }
         });
+
         tauri::async_runtime::spawn(async move {
-            autodub_core::youtube::prewarm_api_key().await;
+            let tr_fut = tokio::time::timeout(Duration::from_secs(4), sh_setup.translator.prewarm());
+            let yt_fut = tokio::time::timeout(
+                Duration::from_secs(4),
+                autodub_core::youtube::prewarm_api_key(),
+            );
+
+            // Auto-install Vietnamese Piper AI model during initial setup when target is Vietnamese.
+            let need_piper_vi = autodub_core::matches_language(&target_lang_init, "vi")
+                && !is_piper_vi_installed();
+            if need_piper_vi {
+                if let Ok(mut rt) = sh_setup.runtime.lock() {
+                    rt.piper_downloading = true;
+                    rt.phase = "Đang cài đặt mô hình giọng AI (Piper ~41 MB)...".into();
+                }
+                let _ = app_setup.emit("autodub-status", sh_setup.snapshot());
+                let app_cb = app_setup.clone();
+                let sh_cb = sh_setup.clone();
+                let res = ensure_piper_vi_installed(|msg| {
+                    if let Ok(mut rt) = sh_cb.runtime.lock() {
+                        rt.phase = msg.to_string();
+                    }
+                    let _ = app_cb.emit("autodub-status", sh_cb.snapshot());
+                })
+                .await;
+                let tts = sh_setup.tts.clone();
+                if res.is_ok() {
+                    let _ = tokio::task::spawn_blocking(move || tts.warmup_piper()).await;
+                }
+                if let Ok(mut rt) = sh_setup.runtime.lock() {
+                    rt.piper_downloading = false;
+                }
+            } else if autodub_core::matches_language(&target_lang_init, "vi")
+                && is_piper_vi_installed()
+            {
+                let tts = sh_setup.tts.clone();
+                let _ = tokio::task::spawn_blocking(move || tts.warmup_piper()).await;
+            }
+
+            if need_stt_init {
+                spawn_stt_installer(app_setup.clone(), sh_setup.clone());
+            }
+
+            let _ = tokio::join!(tr_fut, yt_fut);
+
+            if let Ok(mut rt) = sh_setup.runtime.lock() {
+                if rt.active.is_none() && rt.loading_video_key.is_none() {
+                    rt.phase = texts.toast_ready_body.into();
+                }
+            }
+            update_tray_tooltip(&app_setup, texts.tooltip_ready);
+            let _ = app_setup.emit("autodub-status", sh_setup.snapshot());
+            send_tray_toast(texts.toast_ready_title, texts.toast_ready_body);
         });
 
         // Silent background update check 8s after launch (only alerts user when newer version exists)
@@ -2421,11 +2644,12 @@ pub fn run() {
 
             let shared_tray = shared_setup.clone();
             let shared_overlay_menu = shared_setup.clone();
+            let init_tray_texts = localized_tray_texts(&initial_ui_lang);
             if let Some(icon) = app.default_window_icon().cloned() {
-                let _ = TrayIconBuilder::new()
+                let _ = TrayIconBuilder::with_id(TRAY_ID)
                     .icon(icon)
                     .menu(&menu)
-                    .tooltip("Auto Dub Translate — Hotkey: Alt+V (Bấm để mở)")
+                    .tooltip(init_tray_texts.tooltip_init)
                     .on_menu_event(move |app, event| match event.id.as_ref() {
                         "toggle" => {
                             toggle_auto_detect(app, &shared_tray);
@@ -2546,6 +2770,7 @@ pub fn run() {
             get_supported_languages,
             get_auto_status,
             update_auto_config,
+            set_overlay_quick_options,
             set_overlay_visible,
             set_overlay_opacity,
             stop_current_narration,
@@ -2594,6 +2819,18 @@ mod tests {
         assert_eq!(resolve_ui_lang("pt-BR"), "en");
         let auto = resolve_ui_lang("auto");
         assert!(!auto.is_empty());
+    }
+
+    #[test]
+    fn provides_localized_tray_ready_toast_and_80pct_default() {
+        assert!((default_overlay_opacity() - 0.80).abs() < 0.001);
+        let vi = localized_tray_texts("vi");
+        assert_eq!(
+            vi.toast_ready_body,
+            "Auto dub đã sẵn sàng, hãy mở youtube để trải nghiệm!"
+        );
+        let en = localized_tray_texts("en");
+        assert!(en.toast_ready_body.contains("YouTube"));
     }
 
     #[test]

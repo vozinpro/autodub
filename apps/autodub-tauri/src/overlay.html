@@ -8,9 +8,19 @@
 </head>
 <body>
   <div id="overlayCard" class="overlay-card" data-tauri-drag-region>
-    <div class="overlay-bar" data-tauri-drag-region>
-      <span id="overlayDragHint" class="drag-hint" data-tauri-drag-region>⋮⋮ 78%</span>
-      <div class="bar-actions">
+    <div class="overlay-bar">
+      <span id="overlayDragHint" class="drag-hint" data-tauri-drag-region>⋮⋮ 80%</span>
+      <div class="bar-controls">
+        <button id="btnOverlayVoice" class="mini-btn mini-toggle active" type="button" title="Bật / Tắt giọng đọc">🔊</button>
+        <select id="overlayVoiceSelect" class="mini-select" aria-label="Voice" title="Chọn giọng đọc">
+          <option value="auto">Auto (18s)</option>
+          <option value="female">Edge · Nữ</option>
+          <option value="male">Edge · Nam</option>
+          <option value="google_tts">Google TTS</option>
+          <option value="os_tts">Offline AI</option>
+        </select>
+        <select id="overlayLangSelect" class="mini-select" aria-label="Language" title="Ngôn ngữ dịch"></select>
+        <span class="bar-sep" aria-hidden="true"></span>
         <button id="btnSnapOverlay" class="mini-btn" type="button" title="Tự căn dưới video">⌖</button>
         <button id="btnOpDown" class="mini-btn" type="button" title="Giảm nền">◐-</button>
         <button id="btnOpUp" class="mini-btn" type="button" title="Tăng nền">◐+</button>

@@ -17,11 +17,11 @@ html, body {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 5px;
-  padding: 12px 20px 10px;
+  gap: 4px;
+  padding: 34px 20px 10px;
   box-sizing: border-box;
-  border-radius: 10px;
-  background: rgba(12, 13, 16, 0.78);
+  border-radius: 12px;
+  background: rgba(12, 13, 16, 0.80);
   border: 1px solid rgba(255, 255, 255, 0.12);
   cursor: grab;
   text-align: center;
@@ -133,31 +133,71 @@ html, body {
 
 .overlay-bar {
   position: absolute;
-  top: 5px;
+  top: 6px;
   left: 12px;
   right: 12px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  opacity: 0;
-  pointer-events: none;
+  gap: 8px;
+  opacity: 0.72;
+  pointer-events: auto;
   transition: opacity 0.16s ease;
 }
 
-.overlay-card:hover .overlay-bar {
+.overlay-card.pill-only .overlay-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.overlay-card:hover .overlay-bar,
+.overlay-card:focus-within .overlay-bar {
   opacity: 1;
   pointer-events: auto;
 }
 
 .drag-hint {
   font-size: 11px;
-  color: #8e929b;
+  color: #9ca3af;
   letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.bar-actions {
+.bar-controls {
   display: flex;
+  align-items: center;
   gap: 4px;
+  flex-shrink: 0;
+}
+
+.bar-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.mini-select {
+  appearance: auto;
+  background: rgba(24, 27, 34, 0.88);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: inherit;
+  padding: 2px 6px;
+  height: 22px;
+  max-width: 112px;
+  cursor: pointer;
+  outline: none;
+}
+
+.mini-select:hover,
+.mini-select:focus {
+  background: rgba(34, 38, 48, 0.96);
+  border-color: rgba(48, 209, 88, 0.45);
 }
 
 .mini-btn {
@@ -166,8 +206,24 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 6px;
   font-size: 11px;
-  padding: 2px 7px;
+  height: 22px;
+  padding: 0 7px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-toggle.active {
+  background: rgba(48, 209, 88, 0.18);
+  border-color: rgba(48, 209, 88, 0.42);
+  color: #86efac;
+}
+
+.mini-toggle.muted {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.36);
+  color: #fca5a5;
 }
 
 .mini-btn:hover {

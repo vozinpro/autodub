@@ -17,14 +17,15 @@
         "height": 420,
         "minWidth": 460,
         "minHeight": 395,
-        "resizable": true
+        "resizable": true,
+        "visible": false
       },
       {
         "label": "overlay",
         "title": "Auto Dub Subtitle",
         "url": "overlay.html",
         "width": 820,
-        "height": 140,
+        "height": 152,
         "minWidth": 340,
         "minHeight": 88,
         "resizable": true,

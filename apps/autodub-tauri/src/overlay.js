@@ -7,6 +7,9 @@
   const els = {
     overlayCard: document.getElementById('overlayCard'),
     dragHint: document.getElementById('overlayDragHint'),
+    btnOverlayVoice: document.getElementById('btnOverlayVoice'),
+    overlayVoiceSelect: document.getElementById('overlayVoiceSelect'),
+    overlayLangSelect: document.getElementById('overlayLangSelect'),
     calibText: document.getElementById('calibText'),
     calibFill: document.getElementById('calibFill'),
     subTr: document.getElementById('overlaySubTr'),
@@ -22,7 +25,45 @@
   const FONT_KEY = 'autodub_overlay_font_px';
   const savedFont = Number(localStorage.getItem(FONT_KEY));
   let fontSizePx = Number.isFinite(savedFont) && savedFont >= 14 && savedFont <= 34 ? savedFont : 21;
-  let cardOpacity = 0.78;
+  let cardOpacity = 0.80;
+
+  function voiceOptionLabels(uiLang, snap) {
+    const l = (uiLang || 'en').toLowerCase();
+    const isViUi = l.startsWith('vi');
+    const lang = (snap?.config?.targetLang || 'en').toLowerCase();
+    const isViTarget = lang === 'vi' || lang.startsWith('vi-');
+    let offlineLbl = isViUi ? 'Offline · Piper AI' : 'Offline · Piper AI';
+    if (snap?.osOfflineDownloading) {
+      offlineLbl = isViUi ? 'Offline · Đang tải...' : 'Offline · Downloading...';
+    } else if (!snap?.osOfflineAvailable) {
+      offlineLbl = isViTarget
+        ? (isViUi ? 'Offline · Piper AI (41MB)' : 'Offline · Piper (41MB)')
+        : (isViUi ? `Offline (chưa cài ${lang})` : `Offline (missing ${lang})`);
+    } else if (!isViTarget) {
+      offlineLbl = 'Windows Offline';
+    }
+    return isViUi
+      ? {
+          auto: 'Tự động (18s)',
+          female: 'Edge · Nữ',
+          male: 'Edge · Nam',
+          google_tts: 'Google TTS',
+          os_tts: offlineLbl,
+          voiceTip: 'Bật / Tắt giọng thuyết minh',
+          voiceSelectTip: 'Chọn nguồn giọng đọc',
+          langSelectTip: 'Chọn ngôn ngữ dịch'
+        }
+      : {
+          auto: 'Auto (18s)',
+          female: 'Edge · Female',
+          male: 'Edge · Male',
+          google_tts: 'Google TTS',
+          os_tts: offlineLbl,
+          voiceTip: 'Toggle dubbed voice',
+          voiceSelectTip: 'Select voice engine',
+          langSelectTip: 'Select dubbing language'
+        };
+  }
 
   function applyFont() {
     els.subTr.style.fontSize = `${fontSizePx}px`;
@@ -75,6 +116,32 @@
     const hkOp = snap.config?.hotkeyOpacity || 'Alt++/-';
     els.dragHint.textContent = `⋮⋮ ${Math.round(rawOp * 100)}% • ${hk} • ${hkOp}`;
 
+    const voiceOn = snap.config?.voiceEnabled !== false;
+    if (els.btnOverlayVoice) {
+      els.btnOverlayVoice.textContent = voiceOn ? '🔊' : '🔇';
+      els.btnOverlayVoice.classList.toggle('active', voiceOn);
+      els.btnOverlayVoice.classList.toggle('muted', !voiceOn);
+    }
+
+    const vLbls = voiceOptionLabels(snap.resolvedUiLang, snap);
+    if (els.btnOverlayVoice) els.btnOverlayVoice.title = vLbls.voiceTip;
+    if (els.overlayVoiceSelect) {
+      els.overlayVoiceSelect.title = vLbls.voiceSelectTip;
+      for (const opt of els.overlayVoiceSelect.options) {
+        if (vLbls[opt.value]) opt.textContent = vLbls[opt.value];
+      }
+      if (snap.config?.voicePref && document.activeElement !== els.overlayVoiceSelect) {
+        els.overlayVoiceSelect.value = snap.config.voicePref;
+      }
+      els.overlayVoiceSelect.disabled = !voiceOn;
+    }
+    if (els.overlayLangSelect) {
+      els.overlayLangSelect.title = vLbls.langSelectTip;
+      if (snap.config?.targetLang && document.activeElement !== els.overlayLangSelect) {
+        els.overlayLangSelect.value = snap.config.targetLang;
+      }
+    }
+
     const active = Boolean(snap.config?.autoDetectEnabled) && !snap.alreadyTargetLang;
     const isCalib = active && Boolean(snap.calibrating);
     const isDecided = active && !isCalib && Boolean(snap.calibDecisionVisible);
@@ -114,11 +181,61 @@
     applyFont();
     applyOpacity(cardOpacity);
     if (!invoke) return;
+    try {
+      const langs = await invoke('get_supported_languages');
+      if (els.overlayLangSelect && Array.isArray(langs)) {
+        els.overlayLangSelect.innerHTML = '';
+        for (const lang of langs) {
+          const opt = document.createElement('option');
+          opt.value = lang.code;
+          opt.textContent = lang.nativeName || lang.name || lang.code;
+          els.overlayLangSelect.appendChild(opt);
+        }
+      }
+    } catch (_) {}
     const snap = await invoke('get_auto_status');
     renderSnapshot(snap);
     if (listen) {
       await listen('autodub-status', (ev) => renderSnapshot(ev.payload));
     }
+  }
+
+  for (const ctrl of [els.btnOverlayVoice, els.overlayVoiceSelect, els.overlayLangSelect]) {
+    if (!ctrl) continue;
+    ctrl.addEventListener('mousedown', (e) => e.stopPropagation());
+    ctrl.addEventListener('pointerdown', (e) => e.stopPropagation());
+  }
+
+  if (els.btnOverlayVoice) {
+    els.btnOverlayVoice.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!invoke) return;
+      const nextVoice = !els.btnOverlayVoice.classList.contains('active');
+      const snap = await invoke('set_overlay_quick_options', { voiceEnabled: nextVoice });
+      renderSnapshot(snap);
+    });
+  }
+
+  if (els.overlayVoiceSelect) {
+    els.overlayVoiceSelect.addEventListener('change', async (e) => {
+      e.stopPropagation();
+      if (!invoke) return;
+      const snap = await invoke('set_overlay_quick_options', {
+        voicePref: els.overlayVoiceSelect.value
+      });
+      renderSnapshot(snap);
+    });
+  }
+
+  if (els.overlayLangSelect) {
+    els.overlayLangSelect.addEventListener('change', async (e) => {
+      e.stopPropagation();
+      if (!invoke) return;
+      const snap = await invoke('set_overlay_quick_options', {
+        targetLang: els.overlayLangSelect.value
+      });
+      renderSnapshot(snap);
+    });
   }
 
   if (els.btnSnapOverlay) {

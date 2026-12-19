@@ -37,15 +37,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
-      - uses: android-actions/setup-android@v3
+      - uses: Swatinem/rust-cache@v2
       - name: Install NDK & cargo-ndk
         run: |
-          sdkmanager "ndk;27.2.12479018"
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMGR="$(command -v sdkmanager || echo "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager")"
+          set +o pipefail
+          yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
+          set -o pipefail
+          "$SDKMGR" --sdk_root="$SDK_DIR" "ndk;27.2.12479018"
           cargo install cargo-ndk --locked
       - name: Build Android JNI .so libraries
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
         run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_NDK_HOME="$SDK_DIR/ndk/27.2.12479018"
           mkdir -p upload/jniLibs
           cargo ndk -t arm64-v8a -t armeabi-v7a -o upload/jniLibs build -p autodub-ffi --release
           cp crates/autodub-ffi/include/autodub_ffi.h upload/

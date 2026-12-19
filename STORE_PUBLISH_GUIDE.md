@@ -48,21 +48,18 @@
 1. Truy cập cổng đăng ký miễn phí dành cho cá nhân: **https://storedeveloper.microsoft.com** (không đăng ký qua trang Partner Center thu phí cũ).
 2. Chọn **Get started for free → Individual developer ($0)**, đăng nhập Microsoft Account và xác minh danh tính bằng CCCD + selfie trên điện thoại.
 
-### 2. Hai cách nộp app Windows (chọn Cách 1 là nhanh nhất)
-- **Cách 1 — Nộp thẳng Win32 `.exe` (Khuyên dùng, giữ nguyên auto-update 20 phút & PayPal):**
-  1. Trong Partner Center → **Create a new app** → chọn **Traditional desktop app (EXE / MSI)**.
-  2. Trỏ trực tiếp link tải từ GitHub Release mới nhất:
-     - x64: `https://github.com/vozinpro/autodub/releases/latest/download/AutoDubTranslate-win-x64.exe`
-     - ARM64: `https://github.com/vozinpro/autodub/releases/latest/download/AutoDubTranslate-win-arm64.exe`
-  3. Silent install switches: không yêu cầu tham số đặc biệt (standalone portable `.exe`).
-- **Cách 2 — Đóng gói `.msix` (Microsoft host file & ký số miễn phí):**
-  1. Lấy `Publisher` (`CN=...`) trong Partner Center → Product identity.
-  2. Cập nhật `Publisher` trong `scripts/build-msix.ps1`, chạy:
-     ```powershell
-     powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch x64
-     powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch arm64
-     ```
-  3. Upload file `.msix` lên Partner Center.
+### 2. Đóng gói & nộp bằng **MSIX** (Khuyên dùng — $0 phí ký số, không cần URL tải ngoài)
+> Lưu ý: Không chọn mục *Traditional desktop app (EXE/MSI URL)* vì GitHub Releases trả về `302 Redirect` (bị Partner Center báo *"The package URL redirects to another URL"*) và chế độ EXE URL bắt buộc file phải ký bằng chứng chỉ thương mại (CA trả phí). Khi nộp bằng **MSIX**, bạn upload trực tiếp file `.msix` lên Partner Center — Microsoft tự host và tự ký số miễn phí!
+
+1. Trong Partner Center → tạo app **MSIX / Store App** → vào **Product management → Product identity** để lấy 3 giá trị:
+   - `Package/Identity/Name`
+   - `Package/Identity/Publisher` (`CN=...`)
+   - `PublisherDisplayName`
+2. Chạy lệnh tạo luôn cả 2 file `.msix` (`x64` + `arm64`) từ bản release mới nhất:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch all -IdentityName "<Name>" -Publisher "<CN=...>" -PublisherDisplayName "<DisplayName>"
+   ```
+3. Upload `dist/AutoDubTranslate-win-x64.msix` và `dist/AutoDubTranslate-win-arm64.msix` vào mục **Packages** trong Partner Center.
 
 ### 3. Ghi chú cho Microsoft Store Reviewer (Notes for certification)
 ```text

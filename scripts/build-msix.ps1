@@ -44,9 +44,18 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 $destBase = if ($OutDir) { $OutDir } else { Join-Path $root 'dist' }
 New-Item -ItemType Directory -Force -Path $destBase | Out-Null
 
-$makeappx = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match '\\(x64|arm64)\\makeappx\.exe$' } |
-    Select-Object -First 1 -ExpandProperty FullName
+$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+$makeappxCandidates = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue
+$makeappx = ($makeappxCandidates |
+    Where-Object { $_.FullName -match "\\$hostArch\\makeappx\.exe$" } |
+    Sort-Object FullName -Descending |
+    Select-Object -First 1 -ExpandProperty FullName)
+if (-not $makeappx) {
+    $makeappx = ($makeappxCandidates |
+        Where-Object { $_.FullName -match '\\(x64|x86)\\makeappx\.exe$' } |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1 -ExpandProperty FullName)
+}
 
 $targets = if ($Arch -eq 'all') { @('x64', 'arm64') } else { @($Arch) }
 

@@ -31,20 +31,24 @@ jobs:
       matrix:
         include:
           - arch: x86_64
+            msix_arch: x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             asset_name: AutoDubTranslate-win-x64.exe
+            msix_name: AutoDubTranslate-win-x64.msix
           - arch: aarch64
+            msix_arch: arm64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             asset_name: AutoDubTranslate-win-arm64.exe
+            msix_name: AutoDubTranslate-win-arm64.msix
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Build Tauri release binary
+      - name: Build Tauri release binary & MSIX package
         shell: pwsh
         env:
           AUTODUB_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
@@ -54,10 +58,13 @@ jobs:
           cargo build --release -p autodub-tauri --target ${{ matrix.target }} --features tauri/custom-protocol
           New-Item -ItemType Directory -Force -Path upload | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/autodub-tauri.exe" "upload/${{ matrix.asset_name }}" -Force
+          powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch ${{ matrix.msix_arch }} -ExePath "upload/${{ matrix.asset_name }}" -OutDir "upload"
       - uses: actions/upload-artifact@v4
         with:
           name: win-${{ matrix.arch }}
-          path: upload/${{ matrix.asset_name }}
+          path: |
+            upload/${{ matrix.asset_name }}
+            upload/${{ matrix.msix_name }}
 
   build-android:
     needs: test-workspace
@@ -170,6 +177,7 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/AutoDubTranslate-win-*.exe
+            release-assets/AutoDubTranslate-win-*.msix
             release-assets/AutoDubTranslate-android.apk
             release-assets/AutoDubTranslate-android-play.aab
             release-assets/latest.json

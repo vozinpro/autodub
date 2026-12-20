@@ -1940,13 +1940,22 @@ fn start_stt_loopback_worker(
 
 const AUTO_UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(20 * 60);
 
+fn is_msix_packaged() -> bool {
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase().contains("\\windowsapps\\"))
+        .unwrap_or(false)
+}
+
 fn can_apply_auto_update_now(rt: &DaemonRuntime) -> bool {
     !rt.browser.is_playing && !rt.is_speaking && !rt.update_installing
 }
 
 // Silent background update check (8s after launch, then every 20 minutes).
-// Downloads SHA-256 verified binary and silently applies + restarts when idle.
+// Disabled inside Microsoft Store MSIX packages (Policy 10.2.1: Store manages MSIX updates).
 fn spawn_auto_updater_loop(app_upd: AppHandle, shared_upd: AppSharedState) {
+    if is_msix_packaged() {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
         loop {
@@ -2751,6 +2760,17 @@ async fn check_app_update(
     app: AppHandle,
     state: State<'_, AppSharedState>,
 ) -> Result<AutoDubStatusSnapshot, String> {
+    if is_msix_packaged() {
+        let _ = autodub_native::open_external_url("https://apps.microsoft.com/detail/9MZK9ZTVM624");
+        if let Ok(mut rt) = state.runtime.lock() {
+            rt.update_checking = false;
+            rt.update_available = None;
+            rt.update_status = Some("latest".to_string());
+        }
+        let snap = state.snapshot();
+        let _ = app.emit("autodub-status", snap.clone());
+        return Ok(snap);
+    }
     {
         let mut rt = state.runtime.lock().expect("runtime mutex poisoned");
         rt.update_checking = true;

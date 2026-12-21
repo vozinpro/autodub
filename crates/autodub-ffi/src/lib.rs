@@ -6,8 +6,8 @@ use std::sync::OnceLock;
 
 use autodub_core::{
     analytics::{parse_params_json, send_ga4_event, SharedAnalytics},
-    calibrate_video_speech_rate, merge_cues, next_playback_directive_fixed, parse_caption_body,
-    text_matches_language_script,
+    calibrate_video_speech_rate, clean_cue_text, merge_cues, next_playback_directive_fixed,
+    parse_caption_body, text_matches_language_script,
     youtube::{extract_video_id, fetch_youtube_captions, resolve_video_id_by_metadata},
     DubCacheKey, FreeTranslator, MergedSegment, OriginalAudioDetection, TranslatorEngine,
     SUPPORTED_LANGUAGES,
@@ -222,7 +222,8 @@ pub unsafe extern "C" fn autodub_translate_batch_json(
 
     match rt().block_on(translator().translate_batch(&inputs, src_ref, tgt_ref)) {
         Ok(lines) => {
-            let json = serde_json::to_string(&TranslateResp { ok: true, lines })
+            let cleaned: Vec<String> = lines.into_iter().map(|l| clean_cue_text(&l)).collect();
+            let json = serde_json::to_string(&TranslateResp { ok: true, lines: cleaned })
                 .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialize\"}".to_string());
             to_c_ptr(&json)
         }

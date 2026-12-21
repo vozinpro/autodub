@@ -93,7 +93,7 @@ object AutoDubCore {
         }
     }
 
-    fun version(): String = runCatching { takeString(lib.autodub_version()) }.getOrDefault("0.1.9")
+    fun version(): String = runCatching { takeString(lib.autodub_version()) }.getOrDefault("0.1.10")
 
     fun supportedLanguages(): List<SupportedLanguage> {
         val raw = runCatching { takeString(lib.autodub_supported_languages_json()) }.getOrDefault("[]")

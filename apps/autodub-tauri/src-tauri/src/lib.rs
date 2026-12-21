@@ -12,10 +12,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use autodub_core::{
     analytics::{send_ga4_event, SharedAnalytics},
-    calibrate_video_speech_rate, merge_cues, next_playback_directive_fixed, normalize_lang_code,
-    parse_caption_body, text_matches_language_script, youtube::fetch_youtube_captions, DubCacheKey,
-    FreeTranslator, LanguageInfo, MergedSegment, OriginalAudioDetection, TranslatorEngine,
-    SUPPORTED_LANGUAGES,
+    calibrate_video_speech_rate, clean_cue_text, merge_cues, next_playback_directive_fixed,
+    normalize_lang_code, parse_caption_body, text_matches_language_script,
+    youtube::{fetch_youtube_captions, resolve_video_id_by_metadata},
+    DubCacheKey, FreeTranslator, LanguageInfo, MergedSegment, OriginalAudioDetection,
+    TranslatorEngine, SUPPORTED_LANGUAGES,
 };
 use autodub_native::{
     acquire_single_instance, detect_browser_media, detect_playback_fast, detect_system_locale,
@@ -435,6 +436,8 @@ struct DaemonRuntime {
     phase: String,
     browser: DetectedBrowserMedia,
     title_to_video_id: HashMap<String, String>,
+    title_resolve_cooldown: HashMap<String, Instant>,
+    resolving_title_key: Option<String>,
     active: Option<ActiveVideoContext>,
     loading_video_key: Option<String>,
     failed_video_cooldown: Option<(String, Instant)>,
@@ -470,9 +473,11 @@ impl DaemonRuntime {
             manual_overlay_offset: None,
             last_track_fullscreen: None,
             last_track_vid: None,
-            phase: "Đang quét trình duyệt (Edge / Chrome / Firefox)...".into(),
+            phase: "Đang quét YouTube trên trình duyệt...".into(),
             browser: DetectedBrowserMedia::default(),
             title_to_video_id: HashMap::new(),
+            title_resolve_cooldown: HashMap::new(),
+            resolving_title_key: None,
             active: None,
             loading_video_key: None,
             failed_video_cooldown: None,
@@ -1514,7 +1519,7 @@ async fn load_caption_text(
     })
 }
 
-/// Builds `(start, end)` segment ranges prioritizing immediate playback (`2`, then `4` sentences)
+/// Builds `(start, end)` segment ranges prioritizing immediate playback (`6`, then `8` sentences)
 /// followed by `12`-sentence batches outward from `anchor`.
 fn build_streaming_ranges(total: usize, anchor: usize) -> Vec<(usize, usize)> {
     if total == 0 {
@@ -1524,7 +1529,7 @@ fn build_streaming_ranges(total: usize, anchor: usize) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut pos = anchor;
 
-    for burst in [2_usize, 4_usize] {
+    for burst in [6_usize, 8_usize] {
         if pos < total {
             let end = (pos + burst).min(total);
             ranges.push((pos, end));
@@ -1610,8 +1615,9 @@ async fn translate_and_publish_inputs(
                 for (i, tr) in translated.into_iter().enumerate() {
                     let seg_idx = start + i;
                     if let Some(seg) = active.segments.get_mut(seg_idx) {
-                        if !tr.is_empty() {
-                            seg.text_translated = Some(tr);
+                        let cleaned = clean_cue_text(&tr);
+                        if !cleaned.is_empty() {
+                            seg.text_translated = Some(cleaned);
                         }
                     }
                 }
@@ -1671,6 +1677,74 @@ async fn translate_and_publish_inputs(
             }
         });
     }
+}
+
+fn media_looks_like_youtube(media: &DetectedBrowserMedia) -> bool {
+    if media
+        .url
+        .as_deref()
+        .is_some_and(|u| u.contains("youtube.com") || u.contains("youtu.be"))
+    {
+        return true;
+    }
+    if media.window_title.to_lowercase().contains("youtube") {
+        return true;
+    }
+    media.browser_name.to_lowercase().contains("youtube")
+}
+
+fn clean_youtube_title_from_media(media: &DetectedBrowserMedia) -> Option<String> {
+    if let Some(ref smtc) = media.smtc_title {
+        let trimmed = smtc.trim();
+        let lc = trimmed.to_lowercase();
+        if !trimmed.is_empty()
+            && lc != "youtube"
+            && lc != "microsoft edge"
+            && lc != "google chrome"
+            && lc != "cốc cốc"
+            && lc != "coc coc"
+        {
+            return Some(trimmed.to_string());
+        }
+    }
+    let wt = media.window_title.trim();
+    let wt_lc = wt.to_lowercase();
+    if let Some(idx) = wt_lc.rfind(" - youtube") {
+        let candidate = wt[..idx].trim();
+        if !candidate.is_empty() {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+fn spawn_youtube_metadata_resolver(
+    shared: AppSharedState,
+    title: String,
+    channel: String,
+    duration_ms: u64,
+) {
+    let key = title.clone();
+    tauri::async_runtime::spawn(async move {
+        let res = resolve_video_id_by_metadata(&title, &channel, duration_ms).await;
+        if let Ok(mut rt) = shared.runtime.lock() {
+            if rt.resolving_title_key.as_deref() == Some(key.as_str()) {
+                rt.resolving_title_key = None;
+            }
+            match res {
+                Ok(Some(vid)) => {
+                    log_daemon_line(&format!(
+                        "resolved video_id={vid} via metadata title='{title}'"
+                    ));
+                    rt.title_to_video_id.insert(key.clone(), vid);
+                    rt.title_resolve_cooldown.remove(&key);
+                }
+                _ => {
+                    rt.title_resolve_cooldown.insert(key, Instant::now());
+                }
+            }
+        }
+    });
 }
 
 fn spawn_youtube_loader(shared: AppSharedState, video_id: String, target_lang: String) {
@@ -1742,6 +1816,7 @@ fn spawn_youtube_loader(shared: AppSharedState, video_id: String, target_lang: S
                     let vp = rt.config.voice_pref.clone();
                     rt.error = None;
                     rt.phase = format!("Đang dịch trực tiếp ({total} câu)...");
+                    let init_rate = calibrate_video_speech_rate(&segments, pos, &target_lang, base_rate);
                     rt.active = Some(ActiveVideoContext {
                         video_id: fetched.video_id.clone(),
                         title: fetched.title.clone(),
@@ -1753,7 +1828,7 @@ fn spawn_youtube_loader(shared: AppSharedState, video_id: String, target_lang: S
                         spoken_seg_end_ms: None,
                         calib_start_at: None,
                         calib_anchor_ms: pos,
-                        calibrated_rate: base_rate,
+                        calibrated_rate: init_rate,
                         rate_locked: false,
                         calib_locked_at: None,
                     });
@@ -2183,6 +2258,7 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
             }
 
             let mut spawn_load: Option<(String, String)> = None;
+            let mut spawn_resolve: Option<(String, String, u64)> = None;
             let mut speak_job: Option<(u64, String, usize, String, f32, f32, u64)> = None;
             let mut prefetch_jobs: Vec<(String, String, String, String, f32)> = Vec::new();
             let mut window_translate: Option<(String, String, String, Vec<String>, usize, usize)> = None;
@@ -2200,12 +2276,23 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                         rt.title_to_video_id.insert(title.clone(), vid.clone());
                     }
                 }
+                if let (Some(ref vid), Some(win_t)) = (&media.video_id, clean_youtube_title_from_media(&media)) {
+                    if !win_t.trim().is_empty() {
+                        rt.title_to_video_id.insert(win_t, vid.clone());
+                    }
+                }
 
+                let lookup_title = clean_youtube_title_from_media(&media);
                 let resolved_vid = media.video_id.clone().or_else(|| {
                     media
                         .smtc_title
                         .as_ref()
                         .and_then(|t| rt.title_to_video_id.get(t).cloned())
+                        .or_else(|| {
+                            lookup_title
+                                .as_ref()
+                                .and_then(|t| rt.title_to_video_id.get(t).cloned())
+                        })
                 });
 
                 // Authoritative Play vs Pause: combine SMTC PlaybackStatus with live browser WASAPI
@@ -2216,7 +2303,11 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                     media.audio_active
                 };
                 if media.position_ms > 0 {
-                    if media.position_ms.abs_diff(rt.last_smtc_pos_ms) > 2500 {
+                    let jumped_back = rt.last_smtc_pos_ms > 0
+                        && media.position_ms.saturating_add(1500) < rt.last_smtc_pos_ms;
+                    let jumped_forward = rt.last_smtc_pos_ms > 0
+                        && media.position_ms > rt.last_smtc_pos_ms.saturating_add(6500);
+                    if jumped_back || jumped_forward {
                         let new_pos = media.position_ms;
                         if let Some(ref mut a) = rt.active {
                             a.last_spoken_idx = a.segments.iter().rposition(|s| s.end_ms < new_pos);
@@ -2323,33 +2414,10 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                             }
                             let pos_ms = effective_pos_ms(&rt);
                             let rate = rt.config.speech_rate;
-                            let voice_pref_now = rt.config.voice_pref.clone();
                             if let Some(ref mut active) = rt.active {
+                                // Keep updating speech rate smoothly during the 30s calibration window
+                                // without ever cutting the currently spoken sentence mid-phrase.
                                 update_video_calibration(active, pos_ms, rate);
-                                if let (Some(last_idx), Some(end_ms)) =
-                                    (active.last_spoken_idx, active.spoken_seg_end_ms)
-                                {
-                                    if pos_ms > end_ms.saturating_add(2200) {
-                                        let next_ready = active
-                                            .segments
-                                            .get(last_idx + 1)
-                                            .is_some_and(|next_seg| {
-                                                next_seg.text_translated.is_some()
-                                                    && (voice_pref_now != "os_tts"
-                                                        || shared.tts.has_cached(&format!(
-                                                            "{}:{}:{}",
-                                                            active.video_id,
-                                                            active.target_lang,
-                                                            next_seg.id
-                                                        ))
-                                                        || pos_ms > end_ms.saturating_add(2800))
-                                            });
-                                        if next_ready {
-                                            active.spoken_seg_end_ms = None;
-                                            should_stop_tts = true;
-                                        }
-                                    }
-                                }
                             }
                         }
 
@@ -2509,7 +2577,32 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                                 rt.is_speaking = true;
                             }
                         } else if media.detected {
-                            rt.phase = "Mở một video YouTube để tự thuyết minh.".into();
+                            if media_looks_like_youtube(&media) {
+                                if let Some(cand_title) = lookup_title.clone() {
+                                    let in_cooldown = rt
+                                        .title_resolve_cooldown
+                                        .get(&cand_title)
+                                        .is_some_and(|at| at.elapsed() < Duration::from_secs(15));
+                                    if !in_cooldown
+                                        && rt.resolving_title_key.as_deref() != Some(cand_title.as_str())
+                                    {
+                                        rt.resolving_title_key = Some(cand_title.clone());
+                                        spawn_resolve = Some((
+                                            cand_title,
+                                            media.smtc_artist.clone().unwrap_or_default(),
+                                            media.duration_ms,
+                                        ));
+                                    }
+                                    rt.phase = format!(
+                                        "Đang nhận diện YouTube trên {}...",
+                                        media.browser_name
+                                    );
+                                } else {
+                                    rt.phase = "Mở một video YouTube để tự thuyết minh.".into();
+                                }
+                            } else {
+                                rt.phase = "Mở một video YouTube để tự thuyết minh.".into();
+                            }
                         } else {
                             rt.phase = "Đang chờ bạn mở video YouTube...".into();
                         }
@@ -2558,6 +2651,10 @@ fn start_background_daemon(app: AppHandle, shared: AppSharedState) {
                         rt.translating_window_at = None;
                     }
                 });
+            }
+
+            if let Some((r_title, r_channel, r_dur)) = spawn_resolve {
+                spawn_youtube_metadata_resolver(shared.clone(), r_title, r_channel, r_dur);
             }
 
             if let Some((vid, target_lang)) = spawn_load {
@@ -3116,11 +3213,10 @@ mod tests {
     #[test]
     fn builds_micro_burst_streaming_ranges() {
         let ranges = build_streaming_ranges(30, 5);
-        assert_eq!(ranges[0], (5, 7));
-        assert_eq!(ranges[1], (7, 11));
-        assert_eq!(ranges[2], (11, 23));
-        assert_eq!(ranges[3], (23, 30));
-        assert_eq!(ranges[4], (0, 5));
+        assert_eq!(ranges[0], (5, 11));
+        assert_eq!(ranges[1], (11, 19));
+        assert_eq!(ranges[2], (19, 30));
+        assert_eq!(ranges[3], (0, 5));
     }
 
     #[test]
@@ -3263,5 +3359,30 @@ mod tests {
         rt.is_speaking = false;
         rt.update_installing = true;
         assert!(!can_apply_auto_update_now(&rt));
+    }
+
+    #[test]
+    fn extracts_youtube_title_for_metadata_resolution_fallback() {
+        let mut media = DetectedBrowserMedia::default();
+        media.detected = true;
+        media.browser_name = "browser.exe".into();
+        media.window_title = "How to Learn Rust in 10 Minutes - YouTube - Cốc Cốc".into();
+        assert!(media_looks_like_youtube(&media));
+        assert_eq!(
+            clean_youtube_title_from_media(&media).as_deref(),
+            Some("How to Learn Rust in 10 Minutes")
+        );
+
+        media.smtc_title = Some("How to Learn Rust in 10 Minutes".into());
+        assert_eq!(
+            clean_youtube_title_from_media(&media).as_deref(),
+            Some("How to Learn Rust in 10 Minutes")
+        );
+
+        media.smtc_title = Some("Cốc Cốc".into());
+        assert_eq!(
+            clean_youtube_title_from_media(&media).as_deref(),
+            Some("How to Learn Rust in 10 Minutes")
+        );
     }
 }

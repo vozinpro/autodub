@@ -50,7 +50,9 @@ pub fn calibrate_video_speech_rate(
     let base = user_base_rate.clamp(0.75, 1.6);
     let window_end_ms = window_start_ms.saturating_add(30_000);
     let mut total_chars: f32 = 0.0;
-    let mut total_sec: f32 = 0.0;
+    let mut total_raw_sec: f32 = 0.0;
+    let mut total_speech_sec: f32 = 0.0;
+    let mut seg_count: usize = 0;
 
     for seg in segments {
         if seg.end_ms < window_start_ms || seg.start_ms > window_end_ms {
@@ -64,18 +66,26 @@ pub fn calibrate_video_speech_rate(
             continue;
         }
         let dur_ms = seg.end_ms.saturating_sub(seg.start_ms).max(600);
+        let raw_sec = (dur_ms as f32) / 1000.0;
+        // Account for per-segment TTS startup/tail gap so initial pace never lags behind the video.
+        let effective_sec = (raw_sec - 0.28).max(0.45);
         total_chars += chars;
-        total_sec += (dur_ms as f32) / 1000.0;
+        total_raw_sec += raw_sec;
+        total_speech_sec += effective_sec;
+        seg_count += 1;
     }
 
-    if total_chars <= 0.0 || total_sec <= 0.5 {
-        return (base * 20.0).round() / 20.0;
+    // Until at least 3 segments (~6s) are translated, start at a brisk natural pace (~1.20x at 1.0 base)
+    // matching Android so opening sentences don't fall behind and queue-lag.
+    if seg_count < 3 || total_raw_sec < 6.0 || total_chars <= 0.0 || total_speech_sec <= 0.5 {
+        let warmup = (base * 1.18).clamp(base.max(1.0), (base * 1.30).min(1.50));
+        return (warmup * 20.0).round() / 20.0;
     }
 
     let info = get_language_info(target_lang);
-    let needed_cps = total_chars / total_sec;
-    let ratio = (needed_cps / info.chars_per_sec.max(4.0)).clamp(0.95, 1.38);
-    let calibrated = (base * ratio).clamp(base.max(0.85), (base * 1.38).min(1.55));
+    let needed_cps = total_chars / total_speech_sec;
+    let ratio = (needed_cps / info.chars_per_sec.max(4.0)).clamp(1.0, 1.42);
+    let calibrated = (base * ratio).clamp(base.max(0.85), (base * 1.42).min(1.58));
     (calibrated * 20.0).round() / 20.0
 }
 
@@ -173,6 +183,6 @@ mod tests {
         assert!((fixed.speech_rate - 1.15).abs() < 0.001);
 
         let cal = calibrate_video_speech_rate(&segs, 0, "vi", 1.0);
-        assert!(cal >= 0.85 && cal <= 1.55);
+        assert!(cal >= 1.15 && cal <= 1.58);
     }
 }

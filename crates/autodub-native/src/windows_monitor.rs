@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::core::{w, Interface, BOOL, BSTR, GUID, HSTRING};
@@ -63,10 +63,210 @@ use autodub_core::youtube::extract_video_id;
 
 use crate::{DetectedBrowserMedia, VideoViewportRect};
 
-const BROWSER_EXES: &[&str] = &["msedge.exe", "chrome.exe", "brave.exe", "opera.exe", "firefox.exe"];
+const KNOWN_BROWSER_EXES: &[&str] = &[
+    "msedge.exe",
+    "msedgebeta.exe",
+    "msedgecanary.exe",
+    "msedgedev.exe",
+    "chrome.exe",
+    "chrome_beta.exe",
+    "chromium.exe",
+    "ungoogled-chromium.exe",
+    "thorium.exe",
+    "brave.exe",
+    "opera.exe",
+    "operagx.exe",
+    "firefox.exe",
+    "librewolf.exe",
+    "waterfox.exe",
+    "floorp.exe",
+    "zen.exe",
+    "vivaldi.exe",
+    "arc.exe",
+    "whale.exe",
+    "browser.exe",
+    "coccoc.exe",
+    "yandex.exe",
+    "maxthon.exe",
+    "centbrowser.exe",
+    "iridium.exe",
+    "slimjet.exe",
+    "palemoon.exe",
+    "basilisk.exe",
+    "seamonkey.exe",
+    "tor.exe",
+    "duckduckgo.exe",
+];
+
+const EXCLUDED_NON_BROWSER_EXES: &[&str] = &[
+    "autodub.exe",
+    "autodubtranslate.exe",
+    "msedgewebview2.exe",
+    "explorer.exe",
+    "code.exe",
+    "cursor.exe",
+    "antigravity.exe",
+    "devenv.exe",
+    "discord.exe",
+    "slack.exe",
+    "teams.exe",
+    "ms-teams.exe",
+    "spotify.exe",
+    "itunes.exe",
+    "vlc.exe",
+    "mpc-hc64.exe",
+    "mpc-hc.exe",
+    "potplayermini64.exe",
+    "potplayermini.exe",
+    "steamwebhelper.exe",
+    "obs64.exe",
+    "windowsterminal.exe",
+    "powershell.exe",
+    "cmd.exe",
+    "notepad.exe",
+    "notion.exe",
+    "obsidian.exe",
+];
+
+fn is_excluded_non_browser_exe(exe: &str) -> bool {
+    let lc = exe.trim().to_lowercase();
+    EXCLUDED_NON_BROWSER_EXES.contains(&lc.as_str()) || lc.starts_with("autodub")
+}
+
+fn is_known_browser_exe(exe: &str) -> bool {
+    let lc = exe.trim().to_lowercase();
+    KNOWN_BROWSER_EXES.contains(&lc.as_str())
+}
+
+fn is_browser_window_candidate(exe: &str, class_name: &str, title: &str) -> bool {
+    if title.trim().is_empty() || is_excluded_non_browser_exe(exe) {
+        return false;
+    }
+    if is_known_browser_exe(exe) {
+        return true;
+    }
+    if class_name.starts_with("Chrome_WidgetWin_") || class_name == "MozillaWindowClass" {
+        return true;
+    }
+    title.to_lowercase().contains("youtube")
+}
+
+fn exe_stem(exe: &str) -> &str {
+    exe.trim().strip_suffix(".exe").unwrap_or(exe.trim())
+}
+
+fn is_excluded_smtc_app(app: &str, title: &str) -> bool {
+    let app_lc = app.to_lowercase();
+    let title_lc = title.to_lowercase();
+    if app_lc.contains("youtube") || title_lc.contains("youtube") {
+        return app_lc.contains("autodub");
+    }
+    const EXCLUDED_APPS: &[&str] = &[
+        "autodub",
+        "spotify",
+        "applemusic",
+        "itunes",
+        "foobar",
+        "aimp",
+        "musicbee",
+        "winamp",
+        "tidal",
+        "deezer",
+        "vlc",
+        "potplayer",
+        "mpc-hc",
+        "kmplayer",
+        "discord",
+        "teams",
+        "zoom",
+    ];
+    EXCLUDED_APPS.iter().any(|p| app_lc.contains(p))
+}
+
+fn is_smtc_session_candidate(
+    app: &str,
+    title: &str,
+    duration_ms: u64,
+    browser_exes: &[String],
+    browser_titles: &[String],
+    last_exe: Option<&str>,
+) -> bool {
+    if is_excluded_smtc_app(app, title) {
+        return false;
+    }
+    let app_lc = app.to_lowercase();
+    const KEYWORDS: &[&str] = &[
+        "youtube",
+        "edge",
+        "chrome",
+        "chromium",
+        "firefox",
+        "mozilla",
+        "brave",
+        "opera",
+        "coccoc",
+        "browser",
+        "vivaldi",
+        "arc",
+        "whale",
+        "yandex",
+        "zen",
+        "floorp",
+        "waterfox",
+        "librewolf",
+        "thorium",
+        "maxthon",
+        "duckduckgo",
+        "tor",
+        "safari",
+    ];
+    if KEYWORDS.iter().any(|kw| app_lc.contains(kw)) {
+        return true;
+    }
+    if browser_exes.iter().any(|exe| {
+        let stem = exe_stem(exe).to_lowercase();
+        stem.len() >= 3 && app_lc.contains(&stem)
+    }) {
+        return true;
+    }
+    if let Some(le) = last_exe {
+        let stem = exe_stem(le).to_lowercase();
+        if stem.len() >= 3 && app_lc.contains(&stem) {
+            return true;
+        }
+    }
+    let title_lc = title.trim().to_lowercase();
+    if !title_lc.is_empty()
+        && browser_titles
+            .iter()
+            .any(|wt| wt.to_lowercase().contains(&title_lc))
+    {
+        return true;
+    }
+    app_lc.is_empty() && duration_ms > 10_000
+}
+
+fn last_youtube_exe_lock() -> &'static Mutex<Option<String>> {
+    static LOCK: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(None))
+}
+
+fn set_last_youtube_exe(exe: &str) {
+    let trimmed = exe.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = last_youtube_exe_lock().lock() {
+        *guard = Some(trimmed);
+    }
+}
+
+fn last_youtube_exe() -> Option<String> {
+    last_youtube_exe_lock().lock().ok().and_then(|g| g.clone())
+}
 
 // Unique audio session grouping GUID so the headless Edge TTS worker never inherits or shares
-// Windows Volume Mixer level with the user's YouTube Edge browser sessions.
+// Windows Volume Mixer level with the user's YouTube browser sessions.
 const WORKER_AUDIO_GROUP_GUID: GUID = GUID::from_u128(0xa7d0_b31e_8f2c_4e9a_9b6d_1234_5678_90ab);
 
 static EXCLUDED_WORKER_ROOT_PID: AtomicU32 = AtomicU32::new(0);
@@ -219,12 +419,18 @@ fn monitor_tx() -> &'static mpsc::SyncSender<MonitorCmd> {
                         MonitorCmd::SetDucking(vol, reply) => {
                             let windows = list_browser_windows();
                             let pids: HashSet<u32> = windows.iter().map(|w| w.pid).collect();
-                            inspect_browser_audio_sessions(&pids, Some(vol));
+                            let mut exes: HashSet<String> =
+                                windows.into_iter().map(|w| w.exe).collect();
+                            if let Some(le) = last_youtube_exe() {
+                                exes.insert(le);
+                            }
+                            inspect_browser_audio_sessions(&pids, &exes, Some(vol));
                             let _ = reply.send(());
                         }
                         MonitorCmd::RestoreWorkerVolume(reply) => {
-                            let empty = HashSet::new();
-                            inspect_browser_audio_sessions(&empty, None);
+                            let empty_pids = HashSet::new();
+                            let empty_exes = HashSet::new();
+                            inspect_browser_audio_sessions(&empty_pids, &empty_exes, None);
                             let _ = reply.send(());
                         }
                         MonitorCmd::SyncOverlayDesktop(hwnd_raw, reply) => {
@@ -455,21 +661,26 @@ unsafe extern "system" fn enum_browser_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     if !IsWindowVisible(hwnd).as_bool() {
         return TRUE;
     }
+    let title = window_title_of(hwnd);
+    if title.is_empty() {
+        return TRUE;
+    }
     let mut pid: u32 = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid == std::process::id() {
+        return TRUE;
+    }
     if let Some(exe) = process_exe_name(pid) {
-        if BROWSER_EXES.contains(&exe.as_str()) {
-            let title = window_title_of(hwnd);
-            if !title.is_empty() {
-                let list = &mut *(lparam.0 as *mut Vec<BrowserWindow>);
-                list.push(BrowserWindow {
-                    hwnd,
-                    pid,
-                    exe,
-                    title,
-                    is_foreground: false,
-                });
-            }
+        let class_name = window_class_name(hwnd);
+        if is_browser_window_candidate(&exe, &class_name, &title) {
+            let list = &mut *(lparam.0 as *mut Vec<BrowserWindow>);
+            list.push(BrowserWindow {
+                hwnd,
+                pid,
+                exe,
+                title,
+                is_foreground: false,
+            });
         }
     }
     TRUE
@@ -528,7 +739,7 @@ fn read_url_from_browser_hwnd(uia: &IUIAutomation, hwnd: HWND) -> Option<String>
             }
         }
 
-        // 2. Fallback: Check Edit controls (address bar on Edge/Chrome/Firefox)
+        // 2. Fallback: Check Edit controls (address bar on Chromium/Cốc Cốc/Firefox/etc.)
         let edit_cond = uia
             .CreatePropertyCondition(
                 UIA_ControlTypePropertyId,
@@ -536,7 +747,7 @@ fn read_url_from_browser_hwnd(uia: &IUIAutomation, hwnd: HWND) -> Option<String>
             )
             .ok()?;
         if let Ok(edits) = root.FindAll(TreeScope_Descendants, &edit_cond) {
-            let count = edits.Length().unwrap_or(0).min(12);
+            let count = edits.Length().unwrap_or(0).min(24);
             for i in 0..count {
                 if let Ok(el) = edits.GetElement(i) {
                     if let Ok(vp) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
@@ -815,6 +1026,7 @@ fn is_video_visible_and_unoccluded(
 struct SmtcSnapshot {
     app: String,
     title: String,
+    artist: String,
     is_playing: bool,
     position_ms: u64,
     duration_ms: u64,
@@ -863,7 +1075,12 @@ fn compute_smtc_position_ms(
     (position_ms, duration_ms)
 }
 
-fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSnapshot> {
+fn read_smtc_browser_session(
+    caches: &mut PersistentComCaches,
+    browser_exes: &[String],
+    browser_titles: &[String],
+    last_exe: Option<&str>,
+) -> Option<SmtcSnapshot> {
     let sessions = {
         let mut got = None;
         for _ in 0..2 {
@@ -883,7 +1100,7 @@ fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSna
         got?
     };
     let count = sessions.Size().unwrap_or(0);
-    let mut best: Option<((u8, u8, u8, u8, u8), SmtcSnapshot)> = None;
+    let mut best: Option<((u8, u8, u8, u8, u8, u8), SmtcSnapshot)> = None;
 
     for i in 0..count {
         let Ok(session) = sessions.GetAt(i) else {
@@ -893,16 +1110,6 @@ fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSna
             .SourceAppUserModelId()
             .map(|s| s.to_string().to_lowercase())
             .unwrap_or_default();
-
-        let is_browser_or_yt = app.contains("edge")
-            || app.contains("chrome")
-            || app.contains("firefox")
-            || app.contains("brave")
-            || app.contains("opera")
-            || app.contains("youtube");
-        if !is_browser_or_yt {
-            continue;
-        }
 
         let playback_info = session.GetPlaybackInfo().ok();
         let is_playing = playback_info
@@ -916,12 +1123,21 @@ fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSna
             .and_then(|r| r.Value().ok())
             .unwrap_or(1.0);
 
-        let title = session
+        let (title, artist) = session
             .TryGetMediaPropertiesAsync()
             .ok()
             .and_then(|op| op.join().ok())
-            .and_then(|props| props.Title().ok())
-            .map(|t| t.to_string())
+            .map(|props| {
+                let t = props.Title().map(|v| v.to_string()).unwrap_or_default();
+                let a = props
+                    .Artist()
+                    .map(|v| v.to_string())
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| props.Subtitle().map(|v| v.to_string()).ok())
+                    .unwrap_or_default();
+                (t, a)
+            })
             .unwrap_or_default();
 
         let (position_ms, duration_ms) = if let Ok(tl) = session.GetTimelineProperties() {
@@ -940,18 +1156,46 @@ fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSna
             (0, 0)
         };
 
+        if !is_smtc_session_candidate(
+            &app,
+            &title,
+            duration_ms,
+            browser_exes,
+            browser_titles,
+            last_exe,
+        ) {
+            continue;
+        }
+
         let is_yt_app = app.contains("youtube");
-        let is_real_media = duration_ms > 10_000 || (!title.is_empty() && title != "Microsoft Edge");
+        let title_lc = title.trim().to_lowercase();
+        let matches_yt_win = !title_lc.is_empty()
+            && browser_titles.iter().any(|wt| {
+                let wtl = wt.to_lowercase();
+                wtl.contains("youtube") && wtl.contains(&title_lc)
+            });
+        let matches_any_win = !title_lc.is_empty()
+            && browser_titles
+                .iter()
+                .any(|wt| wt.to_lowercase().contains(&title_lc));
+        let is_real_media = duration_ms > 10_000
+            || (!title_lc.is_empty()
+                && title_lc != "microsoft edge"
+                && title_lc != "google chrome"
+                && title_lc != "cốc cốc"
+                && title_lc != "coc coc");
         let score = (
+            u8::from(matches_yt_win && is_playing),
             u8::from(is_yt_app && is_playing),
             u8::from(is_playing && is_real_media),
-            u8::from(is_yt_app),
+            u8::from(matches_yt_win || matches_any_win || is_yt_app),
             u8::from(is_real_media),
             u8::from(is_playing),
         );
         let snap = SmtcSnapshot {
             app,
             title,
+            artist,
             is_playing,
             position_ms,
             duration_ms,
@@ -963,7 +1207,11 @@ fn read_smtc_browser_session(caches: &mut PersistentComCaches) -> Option<SmtcSna
     best.map(|(_, s)| s)
 }
 
-fn inspect_browser_audio_sessions(target_pids: &HashSet<u32>, set_volume: Option<f32>) -> (bool, f32) {
+fn inspect_browser_audio_sessions(
+    target_pids: &HashSet<u32>,
+    target_exes: &HashSet<String>,
+    set_volume: Option<f32>,
+) -> (bool, f32) {
     let mut active = false;
     let mut max_peak = 0.0_f32;
     let excluded = excluded_process_tree();
@@ -1005,7 +1253,10 @@ fn inspect_browser_audio_sessions(target_pids: &HashSet<u32>, set_volume: Option
                 continue;
             }
             let is_browser = target_pids.contains(&pid)
-                || process_exe_name(pid).is_some_and(|e| BROWSER_EXES.contains(&e.as_str()));
+                || process_exe_name(pid).is_some_and(|e| {
+                    !is_excluded_non_browser_exe(&e)
+                        && (target_exes.contains(&e) || is_known_browser_exe(&e))
+                });
             if !is_browser {
                 continue;
             }
@@ -1035,8 +1286,20 @@ fn inspect_browser_audio_sessions(target_pids: &HashSet<u32>, set_volume: Option
 fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrowserMedia {
     let mut windows = list_browser_windows();
     let pids: HashSet<u32> = windows.iter().map(|w| w.pid).collect();
-    let (audio_active, audio_peak) = inspect_browser_audio_sessions(&pids, None);
-    let smtc = read_smtc_browser_session(caches);
+    let mut exes: HashSet<String> = windows.iter().map(|w| w.exe.clone()).collect();
+    let last_exe = last_youtube_exe();
+    if let Some(ref le) = last_exe {
+        exes.insert(le.clone());
+    }
+    let (audio_active, audio_peak) = inspect_browser_audio_sessions(&pids, &exes, None);
+    let browser_exes: Vec<String> = windows.iter().map(|w| w.exe.clone()).collect();
+    let browser_titles: Vec<String> = windows.iter().map(|w| w.title.clone()).collect();
+    let smtc = read_smtc_browser_session(
+        caches,
+        &browser_exes,
+        &browser_titles,
+        last_exe.as_deref(),
+    );
 
     if let Some(ref s) = smtc {
         let smtc_title_lc = s.title.trim().to_lowercase();
@@ -1072,6 +1335,9 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
         out.smtc_present = true;
         out.browser_name = s.app.clone();
         out.smtc_title = Some(s.title.clone());
+        if !s.artist.trim().is_empty() {
+            out.smtc_artist = Some(s.artist.clone());
+        }
         out.is_playing = s.is_playing;
         out.position_ms = s.position_ms;
         out.duration_ms = s.duration_ms;
@@ -1092,6 +1358,7 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     });
 
     let mut matched_hwnd: Option<HWND> = None;
+    let mut matched_exe: Option<String> = None;
     if !active_non_yt_smtc {
         if let Some(uia) = caches.uia().cloned() {
             for win in &windows {
@@ -1100,7 +1367,10 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
                     out.detected = true;
                     out.on_current_desktop = caches.is_hwnd_on_current_desktop(win.hwnd);
                     matched_hwnd = Some(win.hwnd);
-                    if out.browser_name.is_empty() {
+                    matched_exe = Some(win.exe.clone());
+                    if out.browser_name.is_empty()
+                        || (win.exe == "browser.exe" && !out.browser_name.contains("coccoc"))
+                    {
                         out.browser_name = win.exe.clone();
                     }
                     out.window_title = win.title.clone();
@@ -1116,6 +1386,9 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
 
     if let Some(h) = matched_hwnd {
         LAST_YOUTUBE_HWND.store(h.0 as isize, Ordering::SeqCst);
+        if let Some(ref exe) = matched_exe {
+            set_last_youtube_exe(exe);
+        }
         out.video_rect = caches.resolve_video_rect(h, true);
         let (vvis, vdbg) = is_video_visible_and_unoccluded(caches, h, out.video_rect.as_ref());
         out.video_visible = vvis;
@@ -1123,6 +1396,9 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     } else if let Some(first_win) = windows.first() {
         out.on_current_desktop = caches.is_hwnd_on_current_desktop(first_win.hwnd);
         LAST_YOUTUBE_HWND.store(first_win.hwnd.0 as isize, Ordering::SeqCst);
+        if first_win.title.to_lowercase().contains("youtube") {
+            set_last_youtube_exe(&first_win.exe);
+        }
         if out.window_title.is_empty() {
             out.window_title = first_win.title.clone();
         }
@@ -1130,6 +1406,7 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
             out.browser_name = first_win.exe.clone();
         }
         if out.video_id.is_some() || first_win.title.to_lowercase().contains("youtube") {
+            out.detected = true;
             out.video_rect = caches.resolve_video_rect(first_win.hwnd, true);
             let (vvis, vdbg) =
                 is_video_visible_and_unoccluded(caches, first_win.hwnd, out.video_rect.as_ref());
@@ -1149,7 +1426,7 @@ fn detect_browser_media_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     out
 }
 
-/// Automatically detects whether any Edge/Chrome/Firefox window on Windows is open/playing YouTube.
+/// Automatically detects whether any browser window on Windows is open/playing YouTube.
 pub fn detect_browser_media() -> DetectedBrowserMedia {
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
     if monitor_tx().try_send(MonitorCmd::DetectFull(reply_tx)).is_ok() {
@@ -1162,8 +1439,12 @@ pub fn detect_browser_media() -> DetectedBrowserMedia {
 
 fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrowserMedia {
     let empty_pids = HashSet::new();
-    let (audio_active, audio_peak) = inspect_browser_audio_sessions(&empty_pids, None);
-    let smtc = read_smtc_browser_session(caches);
+    let mut target_exes = HashSet::new();
+    let last_exe = last_youtube_exe();
+    if let Some(ref le) = last_exe {
+        target_exes.insert(le.clone());
+    }
+    let (audio_active, audio_peak) = inspect_browser_audio_sessions(&empty_pids, &target_exes, None);
 
     let last_hwnd = HWND(LAST_YOUTUBE_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void);
     let win_title = if last_hwnd.0.is_null() {
@@ -1171,6 +1452,14 @@ fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrows
     } else {
         window_title_of(last_hwnd)
     };
+    let title_hints: Vec<String> = if win_title.is_empty() {
+        Vec::new()
+    } else {
+        vec![win_title.clone()]
+    };
+    let exe_hints: Vec<String> = last_exe.iter().cloned().collect();
+    let smtc = read_smtc_browser_session(caches, &exe_hints, &title_hints, last_exe.as_deref());
+
     let switched_tab = smtc.as_ref().is_some_and(|s| {
         let wt = win_title.to_lowercase();
         let st = s.title.trim().to_lowercase();
@@ -1201,6 +1490,9 @@ fn detect_playback_fast_inner(caches: &mut PersistentComCaches) -> DetectedBrows
         out.smtc_present = true;
         out.browser_name = s.app.clone();
         out.smtc_title = Some(s.title.clone());
+        if !s.artist.trim().is_empty() {
+            out.smtc_artist = Some(s.artist.clone());
+        }
         out.is_playing = s.is_playing;
         out.position_ms = s.position_ms;
         out.duration_ms = s.duration_ms;
@@ -1553,5 +1845,88 @@ mod tests {
         drop(first);
         let third = acquire_single_instance(&name, None);
         assert!(third.is_some());
+    }
+
+    #[test]
+    fn detects_coccoc_and_arbitrary_chromium_gecko_browsers() {
+        // Cốc Cốc uses browser.exe and Chrome_WidgetWin_1
+        assert!(is_browser_window_candidate(
+            "browser.exe",
+            "Chrome_WidgetWin_1",
+            "Rust Tutorial - YouTube - Cốc Cốc"
+        ));
+        // Unknown / custom Chromium fork or Firefox fork matched by class or YouTube title
+        assert!(is_browser_window_candidate(
+            "myfork.exe",
+            "Chrome_WidgetWin_1",
+            "Any Page"
+        ));
+        assert!(is_browser_window_candidate(
+            "zen.exe",
+            "MozillaWindowClass",
+            "Music Video - YouTube"
+        ));
+        assert!(is_browser_window_candidate(
+            "customclient.exe",
+            "CustomFrame",
+            "Documentary - YouTube"
+        ));
+        // Non-browser apps & AutoDub itself are rejected even with Chrome_WidgetWin_1
+        assert!(!is_browser_window_candidate(
+            "code.exe",
+            "Chrome_WidgetWin_1",
+            "youtube.rs - Visual Studio Code"
+        ));
+        assert!(!is_browser_window_candidate(
+            "spotify.exe",
+            "Chrome_WidgetWin_0",
+            "Spotify Free"
+        ));
+        assert!(!is_browser_window_candidate(
+            "msedgewebview2.exe",
+            "Chrome_WidgetWin_1",
+            "Auto Dub Overlay"
+        ));
+    }
+
+    #[test]
+    fn matches_smtc_sessions_system_wide_while_filtering_audio_players() {
+        let exes = vec!["browser.exe".to_string(), "vivaldi.exe".to_string()];
+        let titles = vec!["Live Stream 2026 - YouTube - Cốc Cốc".to_string()];
+
+        // Cốc Cốc SMTC AUMID or unknown AUMID matched by window title or exe stem
+        assert!(is_smtc_session_candidate(
+            "coccoc.browser",
+            "Live Stream 2026",
+            120_000,
+            &exes,
+            &titles,
+            Some("browser.exe"),
+        ));
+        assert!(is_smtc_session_candidate(
+            "custom.app.id",
+            "Live Stream 2026",
+            60_000,
+            &exes,
+            &titles,
+            None,
+        ));
+        // Spotify / AutoDub excluded unless explicitly YouTube
+        assert!(!is_smtc_session_candidate(
+            "spotify.exe",
+            "Some Track",
+            200_000,
+            &exes,
+            &titles,
+            None,
+        ));
+        assert!(!is_smtc_session_candidate(
+            "one.d3s.autodub",
+            "Vietnamese Narration",
+            20_000,
+            &exes,
+            &titles,
+            None,
+        ));
     }
 }

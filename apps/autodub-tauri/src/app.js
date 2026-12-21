@@ -7,7 +7,7 @@
   const I18N = {
     en: {
       waitingVideo: 'Waiting for YouTube video',
-      openYtHint: 'Open YouTube in Edge or Chrome',
+      openYtHint: 'Open YouTube in any browser',
       waitingBrowser: 'Waiting browser',
       waiting: 'Waiting',
       voiceBtn: 'Voice',
@@ -57,7 +57,7 @@
     },
     vi: {
       waitingVideo: 'Đang chờ video YouTube',
-      openYtHint: 'Mở YouTube trên Edge hoặc Chrome để tự chạy',
+      openYtHint: 'Mở YouTube trên bất kỳ trình duyệt nào để tự chạy',
       waitingBrowser: 'Chờ trình duyệt',
       waiting: 'Đang chờ',
       voiceBtn: 'Voice',
@@ -107,7 +107,7 @@
     },
     ja: {
       waitingVideo: 'YouTube動画を待機中',
-      openYtHint: 'Edge または Chrome でYouTubeを開いてください',
+      openYtHint: 'お好みのブラウザでYouTubeを開いてください',
       waitingBrowser: 'ブラウザ待機中',
       waiting: '待機中',
       voiceBtn: '音声',
@@ -157,7 +157,7 @@
     },
     ko: {
       waitingVideo: 'YouTube 동영상 대기 중',
-      openYtHint: 'Edge 또는 Chrome에서 YouTube를 여세요',
+      openYtHint: '원하는 브라우저에서 YouTube를 여세요',
       waitingBrowser: '브라우저 대기',
       waiting: '대기 중',
       voiceBtn: '음성',
@@ -203,7 +203,7 @@
     },
     'zh-CN': {
       waitingVideo: '等待 YouTube 视频',
-      openYtHint: '请在 Edge 或 Chrome 中打开 YouTube',
+      openYtHint: '请在任意浏览器中打开 YouTube',
       waitingBrowser: '等待浏览器',
       waiting: '等待中',
       voiceBtn: '配音',
@@ -249,7 +249,7 @@
     },
     fr: {
       waitingVideo: 'En attente de YouTube',
-      openYtHint: 'Ouvrez YouTube dans Edge ou Chrome',
+      openYtHint: 'Ouvrez YouTube dans votre navigateur',
       waitingBrowser: 'En attente navigateur',
       waiting: 'En attente',
       voiceBtn: 'Voix',
@@ -295,7 +295,7 @@
     },
     de: {
       waitingVideo: 'Warte auf YouTube-Video',
-      openYtHint: 'YouTube in Edge oder Chrome öffnen',
+      openYtHint: 'YouTube in einem Browser öffnen',
       waitingBrowser: 'Warte auf Browser',
       waiting: 'Wartet',
       voiceBtn: 'Stimme',
@@ -341,7 +341,7 @@
     },
     es: {
       waitingVideo: 'Esperando video de YouTube',
-      openYtHint: 'Abre YouTube en Edge o Chrome',
+      openYtHint: 'Abre YouTube en cualquier navegador',
       waitingBrowser: 'Esperando navegador',
       waiting: 'Esperando',
       voiceBtn: 'Voz',
@@ -513,12 +513,20 @@
 
   function shortBrowserName(name, t) {
     if (!name) return t.waiting;
-    if (name.includes('youtube')) return 'YouTube';
-    if (name.includes('edge')) return 'Edge';
-    if (name.includes('chrome')) return 'Chrome';
-    if (name.includes('firefox')) return 'Firefox';
-    if (name.includes('brave')) return 'Brave';
-    return name.replace(/\.exe$/i, '').slice(0, 14);
+    const lc = String(name).toLowerCase();
+    if (lc.includes('youtube')) return 'YouTube';
+    if (lc.includes('coccoc') || lc === 'browser.exe' || lc === 'browser') return 'Cốc Cốc';
+    if (lc.includes('edge')) return 'Edge';
+    if (lc.includes('chrome')) return 'Chrome';
+    if (lc.includes('firefox')) return 'Firefox';
+    if (lc.includes('brave')) return 'Brave';
+    if (lc.includes('opera')) return 'Opera';
+    if (lc.includes('vivaldi')) return 'Vivaldi';
+    if (lc.includes('arc')) return 'Arc';
+    if (lc.includes('yandex')) return 'Yandex';
+    if (lc.includes('whale')) return 'Whale';
+    if (lc.includes('zen')) return 'Zen';
+    return String(name).replace(/\.exe$/i, '').slice(0, 14);
   }
 
   function compactPhase(snap, t) {

@@ -12,25 +12,41 @@ const ABBREVIATIONS: &[&str] = &[
 
 fn music_block_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"♪[^♪]*♪").expect("valid music regex"))
+    RE.get_or_init(|| Regex::new(r"[♪♫♬♩]+").expect("valid music regex"))
 }
 
 fn bracket_tag_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\[[^\]]{1,40}\]").expect("valid bracket regex"))
+    RE.get_or_init(|| Regex::new(r"\[[^\]]{1,45}\]").expect("valid bracket regex"))
 }
 
 fn paren_sfx_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)\((music|applause|laughter|cheering|sighs|groans|inaudible)[^)]*\)")
+        Regex::new(r"(?i)\((music|applause|laughter|laughing|cheering|cheers|sigh|sighs|groan|groans|inaudible|sound|audio|singing|instrumental|bgm|sfx|crowd|âm nhạc|nhạc|nhạc nền|tiếng nhạc|vỗ tay|tiếng vỗ tay|cười|tiếng cười|reo hò|thở dài|âm thanh|hát|giai điệu|im lặng)[^)]*\)")
             .expect("valid paren sfx regex")
+    })
+}
+
+fn leading_bare_sfx_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^(?:(?:âm nhạc|nhạc nền|tiếng nhạc|tiếng vỗ tay|tiếng cười|tiếng reo hò|vỗ tay|hiệu ứng âm thanh|music|background music|instrumental|applause|laughter|cheering|sound effects?|bgm|sfx)(?:\s*(?:…|\.{2,}|[:\-—.!]+)\s*|\s*$))+")
+            .expect("valid leading bare sfx regex")
+    })
+}
+
+fn trailing_bare_sfx_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)(?:^|\s)(?:âm nhạc|nhạc nền|tiếng nhạc|music|applause|bgm)\s*(?:…|\.{2,})?\s*$")
+            .expect("valid trailing bare sfx regex")
     })
 }
 
 fn punct_only_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^[♪♫\s.,!?;:\-]+$").expect("valid punct only regex"))
+    RE.get_or_init(|| Regex::new(r"^[♪♫♬♩\s.,!?;:\-—…]+$").expect("valid punct only regex"))
 }
 
 fn sentence_stop_re() -> &'static Regex {
@@ -56,8 +72,11 @@ pub fn clean_cue_text(raw: &str) -> String {
     let s1 = music_block_re().replace_all(&stripped, " ");
     let s2 = bracket_tag_re().replace_all(&s1, " ");
     let s3 = paren_sfx_re().replace_all(&s2, " ");
-    let trimmed = s3.trim_start().strip_prefix(">>").unwrap_or(&s3);
-    let compact = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s4 = s3.trim_start().strip_prefix(">>").unwrap_or(&s3);
+    let compact_pre = s4.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s5 = leading_bare_sfx_re().replace(&compact_pre, "");
+    let s6 = trailing_bare_sfx_re().replace(s5.trim(), "");
+    let compact = s6.split_whitespace().collect::<Vec<_>>().join(" ");
     if compact.is_empty() || punct_only_re().is_match(&compact) {
         String::new()
     } else {
@@ -256,5 +275,19 @@ mod tests {
         assert_eq!(segs.len(), 2);
         assert_eq!(segs[0].text_src, "Welcome Dr. Smith to CS224R today.");
         assert_eq!(segs[1].text_src, "Let's learn reinforcement learning from scratch.");
+    }
+
+    #[test]
+    fn strips_music_and_sfx_labels_without_harming_real_speech() {
+        assert_eq!(clean_cue_text("âm nhạc..."), "");
+        assert_eq!(clean_cue_text("Âm nhạc... Xin chào các bạn"), "Xin chào các bạn");
+        assert_eq!(clean_cue_text("(âm nhạc) Hôm nay chúng ta học Rust"), "Hôm nay chúng ta học Rust");
+        assert_eq!(clean_cue_text("[Âm nhạc] ♪ Chào mừng ♪"), "Chào mừng");
+        assert_eq!(clean_cue_text("♪ Hello world"), "Hello world");
+        assert_eq!(clean_cue_text("Music... Let's begin."), "Let's begin.");
+        assert_eq!(
+            clean_cue_text("Âm nhạc giúp con người thư giãn mỗi ngày."),
+            "Âm nhạc giúp con người thư giãn mỗi ngày."
+        );
     }
 }

@@ -41,6 +41,8 @@ pub struct DetectedBrowserMedia {
     pub video_id: Option<String>,
     pub smtc_present: bool,
     pub smtc_title: Option<String>,
+    #[serde(default)]
+    pub smtc_artist: Option<String>,
     pub is_playing: bool,
     pub audio_active: bool,
     pub audio_peak: f32,

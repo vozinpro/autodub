@@ -32,16 +32,48 @@ data class ActiveMediaSnapshot(
 )
 
 object MediaTracker {
-    private val YOUTUBE_PACKAGES = setOf(
+    private val KNOWN_YOUTUBE_AND_BROWSER_PACKAGES = setOf(
         "com.google.android.youtube",
         "app.revanced.android.youtube",
         "app.rvx.android.youtube",
         "com.vanced.android.youtube",
         "com.android.chrome",
+        "com.chrome.beta",
+        "com.chrome.dev",
+        "com.chrome.canary",
         "com.microsoft.emmx",
         "org.mozilla.firefox",
-        "com.brave.browser"
+        "org.mozilla.firefox_beta",
+        "org.mozilla.fenix",
+        "com.brave.browser",
+        "com.coccoc.trinhduyet",
+        "com.coccoc.trinhduyet_beta",
+        "com.sec.android.app.sbrowser",
+        "com.opera.browser",
+        "com.opera.gx",
+        "com.opera.mini.native",
+        "com.vivaldi.browser",
+        "com.duckduckgo.mobile.android",
+        "com.kiwibrowser.browser",
+        "com.yandex.browser",
+        "com.ucmobile.intl",
+        "mark.via.gp"
     )
+
+    private val EXCLUDED_MEDIA_KEYWORDS = listOf(
+        "spotify", "apple.android.music", "soundcloud", "zingmp3", "nhaccuatui",
+        "shazam", "deezer", "tidal", "audible", "podcast", "foobar", "poweramp"
+    )
+
+    private fun isCandidateMediaPackage(pkg: String, title: String, subtitle: String): Boolean {
+        if (pkg.isEmpty() || pkg.contains("one.d3s.autodub")) return false
+        if (pkg in KNOWN_YOUTUBE_AND_BROWSER_PACKAGES) return true
+        if (EXCLUDED_MEDIA_KEYWORDS.any { pkg.contains(it) }) return false
+        if (pkg.contains("youtube") || pkg.contains("browser") || pkg.contains("chrome") || pkg.contains("firefox")) {
+            return true
+        }
+        return title.contains("youtube", ignoreCase = true) || subtitle.contains("youtube", ignoreCase = true)
+    }
 
     private val _media = MutableStateFlow(ActiveMediaSnapshot())
     val media: StateFlow<ActiveMediaSnapshot> = _media.asStateFlow()
@@ -107,14 +139,14 @@ object MediaTracker {
 
         for (c in controllers) {
             val pkg = c.packageName.orEmpty().lowercase()
-            if (pkg !in YOUTUBE_PACKAGES) continue
-
             val meta = c.metadata
             val pb = c.playbackState
             val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty().trim()
             val channel = (meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_AUTHOR)
                 ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)).orEmpty().trim()
+            if (!isCandidateMediaPackage(pkg, title, channel)) continue
+
             val dur = meta?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.coerceAtLeast(0L) ?: 0L
             val stateCode = pb?.state ?: PlaybackState.STATE_NONE
             val playing = stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING

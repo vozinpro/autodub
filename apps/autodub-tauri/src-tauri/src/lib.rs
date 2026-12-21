@@ -3078,6 +3078,10 @@ pub fn run() {
                                 let _ = win.unminimize();
                                 let _ = win.show();
                                 let _ = win.set_focus();
+                                #[cfg(target_os = "windows")]
+                                if let Ok(hwnd) = win.hwnd() {
+                                    autodub_native::show_window_native(hwnd.0 as isize);
+                                }
                             }
                         }
                         "quit" => {
@@ -3104,6 +3108,10 @@ pub fn run() {
                                 let _ = win.unminimize();
                                 let _ = win.show();
                                 let _ = win.set_focus();
+                                #[cfg(target_os = "windows")]
+                                if let Ok(hwnd) = win.hwnd() {
+                                    autodub_native::show_window_native(hwnd.0 as isize);
+                                }
                             }
                         }
                     })
@@ -3146,6 +3154,10 @@ pub fn run() {
                     if window.label() == "main" || window.label() == "overlay" {
                         api.prevent_close();
                         let _ = window.hide();
+                        #[cfg(target_os = "windows")]
+                        if let Ok(hwnd) = window.hwnd() {
+                            autodub_native::hide_window_native(hwnd.0 as isize);
+                        }
                     }
                 }
                 tauri::WindowEvent::Moved(pos) => {

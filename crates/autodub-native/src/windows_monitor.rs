@@ -55,8 +55,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW,
     GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_HWNDPREV, SW_RESTORE,
-    SW_SHOW, SW_SHOWNORMAL, WS_EX_TRANSPARENT,
+    IsWindowVisible, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_HWNDPREV, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_TRANSPARENT,
 };
 
 use autodub_core::youtube::extract_video_id;
@@ -1595,6 +1595,34 @@ pub fn acquire_single_instance(
     }
 }
 
+/// Immediately hides a Win32 HWND via `ShowWindow(SW_HIDE)` even if framework visibility flags
+/// drifted out of sync (for example, after an external single-instance `ShowWindow(SW_SHOW)`).
+pub fn hide_window_native(hwnd_raw: isize) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+/// Ensures a Win32 HWND is restored and foregrounded via Win32 `ShowWindow`.
+pub fn show_window_native(hwnd_raw: isize) {
+    if hwnd_raw == 0 {
+        return;
+    }
+    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
 /// Opens an HTTPS URL directly in the user's default web browser via Win32 `ShellExecuteW`
 /// (avoids `explorer.exe` falling back to opening Documents on query-string URLs).
 pub fn open_external_url(url: &str) -> Result<(), String> {
@@ -1928,5 +1956,11 @@ mod tests {
             &titles,
             None,
         ));
+    }
+
+    #[test]
+    fn native_window_hide_show_handles_null_hwnd_safely() {
+        hide_window_native(0);
+        show_window_native(0);
     }
 }

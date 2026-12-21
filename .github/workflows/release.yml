@@ -130,8 +130,41 @@ jobs:
           name: android-play-aab
           path: upload/AutoDubTranslate-android-play.aab
 
+  bundle-windows-msix:
+    needs: build-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: win-*
+          path: msix-stage
+          merge-multiple: true
+      - name: Pack multi-arch Microsoft Store .msixbundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tauriConf = Get-Content -Raw -Encoding UTF8 "apps/autodub-tauri/src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $msixVer = "$($tauriConf.version).0"
+          $bundleIn = "msix-only"
+          New-Item -ItemType Directory -Force -Path $bundleIn, "upload" | Out-Null
+          Get-ChildItem -Path "msix-stage" -Filter "*.msix" | ForEach-Object {
+            Copy-Item $_.FullName -Destination $bundleIn -Force
+          }
+          $makeappx = Get-ChildItem -Path "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\makeappx\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $makeappx) { throw "makeappx.exe not found on Windows runner" }
+          & $makeappx bundle /v /o /bv $msixVer /d $bundleIn /p "upload/AutoDubTranslate-win.msixbundle"
+          if ($LASTEXITCODE -ne 0) { throw "MakeAppx bundle failed with exit code $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-msixbundle
+          path: upload/AutoDubTranslate-win.msixbundle
+
   publish-release:
-    needs: [build-windows, build-android]
+    needs: [build-windows, bundle-windows-msix, build-android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -178,6 +211,124 @@ jobs:
           files: |
             release-assets/AutoDubTranslate-win-*.exe
             release-assets/AutoDubTranslate-win-*.msix
+            release-assets/AutoDubTranslate-win.msixbundle
             release-assets/AutoDubTranslate-android.apk
             release-assets/AutoDubTranslate-android-play.aab
             release-assets/latest.json
+
+  publish-microsoft-store:
+    needs: [bundle-windows-msix, publish-release]
+    runs-on: windows-latest
+    steps:
+      - name: Check Microsoft Store API credentials
+        id: creds
+        shell: pwsh
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+        run: |
+          $ready = -not [string]::IsNullOrWhiteSpace($env:MSSTORE_TENANT_ID) `
+            -and -not [string]::IsNullOrWhiteSpace($env:MSSTORE_SELLER_ID) `
+            -and -not [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_ID) `
+            -and -not [string]::IsNullOrWhiteSpace($env:MSSTORE_CLIENT_SECRET)
+          if ($ready) {
+            "ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            Write-Host "::notice::Skipped Microsoft Store auto-publish. Set GitHub Secrets MSSTORE_TENANT_ID, MSSTORE_SELLER_ID, MSSTORE_CLIENT_ID, MSSTORE_CLIENT_SECRET to enable."
+            "ready=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+      - uses: actions/download-artifact@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          name: win-msixbundle
+          path: bundle
+      - name: Setup Microsoft Store Developer CLI
+        if: steps.creds.outputs.ready == 'true'
+        uses: microsoft/microsoft-store-apppublisher@v1
+      - name: Submit .msixbundle update to Microsoft Store
+        if: steps.creds.outputs.ready == 'true'
+        shell: pwsh
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          MSSTORE_PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $productId = if ([string]::IsNullOrWhiteSpace($env:MSSTORE_PRODUCT_ID)) { '9MZK9ZTVM624' } else { $env:MSSTORE_PRODUCT_ID }
+          msstore reconfigure `
+            --tenantId $env:MSSTORE_TENANT_ID `
+            --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID `
+            --clientSecret $env:MSSTORE_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { throw "msstore reconfigure failed" }
+          msstore publish "bundle/AutoDubTranslate-win.msixbundle" -id $productId
+          if ($LASTEXITCODE -ne 0) { throw "msstore publish failed" }
+
+  publish-google-play:
+    needs: [build-android, publish-release]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Google Play API credentials
+        id: creds
+        shell: bash
+        env:
+          PLAY_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -n "$PLAY_JSON" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped Google Play auto-publish. Set GitHub Secret GOOGLE_PLAY_SERVICE_ACCOUNT_JSON to enable."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          name: android-play-aab
+          path: upload
+      - name: Upload AAB to Google Play Console
+        if: steps.creds.outputs.ready == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: one.d3s.autodub
+          releaseFiles: upload/AutoDubTranslate-android-play.aab
+          track: ${{ vars.PLAY_RELEASE_TRACK || 'internal' }}
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
+
+  publish-apple-store:
+    needs: [publish-release]
+    if: vars.ENABLE_APPLE_STORE_PUBLISH == 'true'
+    runs-on: macos-latest
+    steps:
+      - name: Check Apple App Store Connect API credentials
+        id: creds
+        shell: bash
+        env:
+          ASC_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          ASC_ISSUER: ${{ vars.APPSTORE_ISSUER_ID }}
+          ASC_KEY_ID: ${{ vars.APPSTORE_API_KEY_ID }}
+        run: |
+          if [ -n "$ASC_KEY" ] && [ -n "$ASC_ISSUER" ] && [ -n "$ASC_KEY_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped Apple App Store auto-publish. Configure APPSTORE_API_PRIVATE_KEY secret and APPSTORE_ISSUER_ID / APPSTORE_API_KEY_ID vars."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          name: apple-release
+          path: apple-upload
+      - name: Upload iOS / macOS build to TestFlight & App Store Connect
+        if: steps.creds.outputs.ready == 'true'
+        uses: apple-actions/upload-testflight-build@v5
+        with:
+          app-path: apple-upload/AutoDubTranslate.ipa
+          issuer-id: ${{ vars.APPSTORE_ISSUER_ID }}
+          api-key-id: ${{ vars.APPSTORE_API_KEY_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          wait-for-processing: 'true'

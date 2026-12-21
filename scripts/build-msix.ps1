@@ -60,8 +60,15 @@ if (-not $makeappx) {
 $targets = if ($Arch -eq 'all') { @('x64', 'arm64') } else { @($Arch) }
 
 foreach ($t in $targets) {
-    $exeName = if ($t -eq 'arm64') { 'AutoDubTranslate-win-arm64.exe' } else { 'AutoDubTranslate-win-x64.exe' }
-    $srcExe = if ($ExePath -and $targets.Count -eq 1) { $ExePath } else { Join-Path $root "dist\$exeName" }
+    $exeName = "AutoDubTranslate-v$ver-win-$t.exe"
+    $legacyExeName = "AutoDubTranslate-win-$t.exe"
+    $srcExe = if ($ExePath -and $targets.Count -eq 1) {
+        $ExePath
+    } elseif (Test-Path (Join-Path $root "dist\$exeName")) {
+        Join-Path $root "dist\$exeName"
+    } else {
+        Join-Path $root "dist\$legacyExeName"
+    }
     if (-not (Test-Path $srcExe)) {
         $dlUrl = "https://github.com/vozinpro/autodub/releases/download/v$ver/$exeName"
         Write-Host "Downloading $exeName from v$ver release..."
@@ -125,7 +132,7 @@ foreach ($t in $targets) {
     [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, $utf8NoBom)
 
     if ($makeappx) {
-        $outMsix = Join-Path $destBase "AutoDubTranslate-win-$t.msix"
+        $outMsix = Join-Path $destBase "AutoDubTranslate-v$ver-win-$t.msix"
         & $makeappx pack /d $stage /p $outMsix /o
         Write-Host "MSIX created: $outMsix"
     } else {

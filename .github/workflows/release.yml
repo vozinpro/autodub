@@ -34,14 +34,10 @@ jobs:
             msix_arch: x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
-            asset_name: AutoDubTranslate-win-x64.exe
-            msix_name: AutoDubTranslate-win-x64.msix
           - arch: aarch64
             msix_arch: arm64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            asset_name: AutoDubTranslate-win-arm64.exe
-            msix_name: AutoDubTranslate-win-arm64.msix
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -55,16 +51,20 @@ jobs:
           AUTODUB_GA_MEASUREMENT_ID: ${{ secrets.AUTODUB_GA_MEASUREMENT_ID }}
           AUTODUB_GA_API_SECRET: ${{ secrets.AUTODUB_GA_API_SECRET }}
         run: |
+          $tauriConf = Get-Content -Raw -Encoding UTF8 "apps/autodub-tauri/src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $ver = $tauriConf.version
+          $assetName = "AutoDubTranslate-v$ver-win-${{ matrix.msix_arch }}.exe"
           cargo build --release -p autodub-tauri --target ${{ matrix.target }} --features tauri/custom-protocol
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
           New-Item -ItemType Directory -Force -Path upload | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/autodub-tauri.exe" "upload/${{ matrix.asset_name }}" -Force
-          powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch ${{ matrix.msix_arch }} -ExePath "upload/${{ matrix.asset_name }}" -OutDir "upload"
+          Copy-Item "target/${{ matrix.target }}/release/autodub-tauri.exe" "upload/$assetName" -Force
+          powershell -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch ${{ matrix.msix_arch }} -ExePath "upload/$assetName" -OutDir "upload"
       - uses: actions/upload-artifact@v4
         with:
           name: win-${{ matrix.arch }}
           path: |
-            upload/${{ matrix.asset_name }}
-            upload/${{ matrix.msix_name }}
+            upload/AutoDubTranslate-v*-win-*.exe
+            upload/AutoDubTranslate-v*-win-*.msix
 
   build-android:
     needs: test-workspace
@@ -118,17 +118,18 @@ jobs:
       - name: Stage APK and AAB artifacts
         shell: bash
         run: |
+          VER=$(grep -m1 '"version"' apps/autodub-tauri/src-tauri/tauri.conf.json | sed -E 's/.*"version":[[:space:]]*"([^"]+)".*/\1/')
           mkdir -p upload
-          cp apps/autodub-android/app/build/outputs/apk/direct/release/app-direct-release.apk upload/AutoDubTranslate-android.apk
-          cp apps/autodub-android/app/build/outputs/bundle/playRelease/app-play-release.aab upload/AutoDubTranslate-android-play.aab || cp apps/autodub-android/app/build/outputs/bundle/play/release/app-play-release.aab upload/AutoDubTranslate-android-play.aab
+          cp apps/autodub-android/app/build/outputs/apk/direct/release/app-direct-release.apk "upload/AutoDubTranslate-v${VER}-android.apk"
+          cp apps/autodub-android/app/build/outputs/bundle/playRelease/app-play-release.aab "upload/AutoDubTranslate-v${VER}-android-play.aab" || cp apps/autodub-android/app/build/outputs/bundle/play/release/app-play-release.aab "upload/AutoDubTranslate-v${VER}-android-play.aab"
       - uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: upload/AutoDubTranslate-android.apk
+          path: upload/AutoDubTranslate-v*-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android-play-aab
-          path: upload/AutoDubTranslate-android-play.aab
+          path: upload/AutoDubTranslate-v*-android-play.aab
 
   bundle-windows-msix:
     needs: build-windows
@@ -145,7 +146,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $tauriConf = Get-Content -Raw -Encoding UTF8 "apps/autodub-tauri/src-tauri/tauri.conf.json" | ConvertFrom-Json
-          $msixVer = "$($tauriConf.version).0"
+          $ver = $tauriConf.version
+          $msixVer = "$ver.0"
           $bundleIn = "msix-only"
           New-Item -ItemType Directory -Force -Path $bundleIn, "upload" | Out-Null
           Get-ChildItem -Path "msix-stage" -Filter "*.msix" | ForEach-Object {
@@ -156,12 +158,12 @@ jobs:
             Sort-Object FullName -Descending |
             Select-Object -First 1 -ExpandProperty FullName
           if (-not $makeappx) { throw "makeappx.exe not found on Windows runner" }
-          & $makeappx bundle /v /o /bv $msixVer /d $bundleIn /p "upload/AutoDubTranslate-win.msixbundle"
+          & $makeappx bundle /v /o /bv $msixVer /d $bundleIn /p "upload/AutoDubTranslate-v$ver-win.msixbundle"
           if ($LASTEXITCODE -ne 0) { throw "MakeAppx bundle failed with exit code $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         with:
           name: win-msixbundle
-          path: upload/AutoDubTranslate-win.msixbundle
+          path: upload/AutoDubTranslate-v*-win.msixbundle
 
   publish-release:
     needs: [build-windows, bundle-windows-msix, build-android]
@@ -182,17 +184,20 @@ jobs:
           $baseUrl = "https://github.com/${{ github.repository }}/releases/download/$tag"
 
           $assets = @{}
-          if (Test-Path "release-assets/AutoDubTranslate-win-x64.exe") {
-            $x64Hash = (Get-FileHash "release-assets/AutoDubTranslate-win-x64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-            $assets["windows-x86_64"] = @{ url = "$baseUrl/AutoDubTranslate-win-x64.exe"; sha256 = $x64Hash }
+          $x64Exe = Get-ChildItem "release-assets" -Filter "*-win-x64.exe" | Select-Object -First 1
+          if ($x64Exe) {
+            $x64Hash = (Get-FileHash $x64Exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $assets["windows-x86_64"] = @{ url = "$baseUrl/$($x64Exe.Name)"; sha256 = $x64Hash }
           }
-          if (Test-Path "release-assets/AutoDubTranslate-win-arm64.exe") {
-            $armHash = (Get-FileHash "release-assets/AutoDubTranslate-win-arm64.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
-            $assets["windows-aarch64"] = @{ url = "$baseUrl/AutoDubTranslate-win-arm64.exe"; sha256 = $armHash }
+          $armExe = Get-ChildItem "release-assets" -Filter "*-win-arm64.exe" | Select-Object -First 1
+          if ($armExe) {
+            $armHash = (Get-FileHash $armExe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $assets["windows-aarch64"] = @{ url = "$baseUrl/$($armExe.Name)"; sha256 = $armHash }
           }
-          if (Test-Path "release-assets/AutoDubTranslate-android.apk") {
-            $apkHash = (Get-FileHash "release-assets/AutoDubTranslate-android.apk" -Algorithm SHA256).Hash.ToLowerInvariant()
-            $assets["android"] = @{ url = "$baseUrl/AutoDubTranslate-android.apk"; sha256 = $apkHash }
+          $apkFile = Get-ChildItem "release-assets" -Filter "*-android.apk" | Select-Object -First 1
+          if ($apkFile) {
+            $apkHash = (Get-FileHash $apkFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $assets["android"] = @{ url = "$baseUrl/$($apkFile.Name)"; sha256 = $apkHash }
           }
 
           $manifest = @{
@@ -209,11 +214,11 @@ jobs:
           name: "Auto Dub Translate ${{ steps.manifest.outputs.tag }}"
           generate_release_notes: true
           files: |
-            release-assets/AutoDubTranslate-win-*.exe
-            release-assets/AutoDubTranslate-win-*.msix
-            release-assets/AutoDubTranslate-win.msixbundle
-            release-assets/AutoDubTranslate-android.apk
-            release-assets/AutoDubTranslate-android-play.aab
+            release-assets/AutoDubTranslate-v*-win-*.exe
+            release-assets/AutoDubTranslate-v*-win-*.msix
+            release-assets/AutoDubTranslate-v*-win.msixbundle
+            release-assets/AutoDubTranslate-v*-android.apk
+            release-assets/AutoDubTranslate-v*-android-play.aab
             release-assets/latest.json
 
   publish-microsoft-store:
@@ -265,7 +270,9 @@ jobs:
             --clientId $env:MSSTORE_CLIENT_ID `
             --clientSecret $env:MSSTORE_CLIENT_SECRET
           if ($LASTEXITCODE -ne 0) { throw "msstore reconfigure failed" }
-          msstore publish "bundle/AutoDubTranslate-win.msixbundle" -id $productId
+          $bundlePath = (Get-ChildItem "bundle" -Filter "*.msixbundle" | Select-Object -First 1).FullName
+          if (-not $bundlePath) { throw "No .msixbundle file found" }
+          msstore publish "$bundlePath" -id $productId
           if ($LASTEXITCODE -ne 0) { throw "msstore publish failed" }
 
   publish-google-play:
@@ -295,7 +302,7 @@ jobs:
         with:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: one.d3s.autodub
-          releaseFiles: upload/AutoDubTranslate-android-play.aab
+          releaseFiles: upload/*-android-play.aab
           track: ${{ vars.PLAY_RELEASE_TRACK || 'internal' }}
           status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
 

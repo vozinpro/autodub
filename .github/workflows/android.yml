@@ -63,14 +63,15 @@ jobs:
           gradle assembleDirectRelease bundlePlayRelease --no-daemon
       - name: Stage APK and AAB artifacts
         run: |
+          VER=$(grep -m1 '"version"' apps/autodub-tauri/src-tauri/tauri.conf.json | sed -E 's/.*"version":[[:space:]]*"([^"]+)".*/\1/')
           mkdir -p upload
-          cp apps/autodub-android/app/build/outputs/apk/direct/release/app-direct-release.apk upload/AutoDubTranslate-android.apk
-          cp apps/autodub-android/app/build/outputs/bundle/playRelease/app-play-release.aab upload/AutoDubTranslate-android-play.aab || cp apps/autodub-android/app/build/outputs/bundle/play/release/app-play-release.aab upload/AutoDubTranslate-android-play.aab
+          cp apps/autodub-android/app/build/outputs/apk/direct/release/app-direct-release.apk "upload/AutoDubTranslate-v${VER}-android.apk"
+          cp apps/autodub-android/app/build/outputs/bundle/playRelease/app-play-release.aab "upload/AutoDubTranslate-v${VER}-android-play.aab" || cp apps/autodub-android/app/build/outputs/bundle/play/release/app-play-release.aab "upload/AutoDubTranslate-v${VER}-android-play.aab"
       - uses: actions/upload-artifact@v4
         with:
           name: AutoDubTranslate-android-apk
-          path: upload/AutoDubTranslate-android.apk
+          path: upload/AutoDubTranslate-v*-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: AutoDubTranslate-android-play-aab
-          path: upload/AutoDubTranslate-android-play.aab
+          path: upload/AutoDubTranslate-v*-android-play.aab

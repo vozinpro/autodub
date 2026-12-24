@@ -15,10 +15,20 @@ struct MacBrowserMedia: Sendable {
     var positionMs: UInt64 = 0
     var durationMs: UInt64 = 0
     var supportsJsControl: Bool = false
+    var hasPositionClock: Bool = false
     var safariJsBlocked: Bool = false
     var isWindowFrontmostOrVisible: Bool = false
     var videoRectNS: NSRect? = nil
     var isFullscreen: Bool = false
+}
+
+private struct NowPlayingSnapshot {
+    var title: String = ""
+    var artist: String = ""
+    var elapsedMs: UInt64 = 0
+    var durationMs: UInt64 = 0
+    var isPlaying: Bool = false
+    var hasData: Bool = false
 }
 
 enum MacBrowserMonitor {
@@ -32,6 +42,63 @@ enum MacBrowserMonitor {
         "chrome", "edge", "brave", "coccoc", "vivaldi", "opera", "chromium",
         "thebrowser.browser", "arc", "thorium", "yandex", "whale",
     ]
+
+    private final class MediaRemoteLoader {
+        static let shared = MediaRemoteLoader()
+        private let handle: UnsafeMutableRawPointer?
+        private let getInfoSym: UnsafeMutableRawPointer?
+        private let getPlayingSym: UnsafeMutableRawPointer?
+
+        private init() {
+            handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW)
+            getInfoSym = handle.flatMap { dlsym($0, "MRMediaRemoteGetNowPlayingInfo") }
+            getPlayingSym = handle.flatMap { dlsym($0, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") }
+        }
+
+        func snapshot() -> NowPlayingSnapshot {
+            var snap = NowPlayingSnapshot()
+            if let sym = getPlayingSym {
+                typealias Fn = @convention(c) (DispatchQueue, @escaping (Bool) -> Void) -> Void
+                let fn = unsafeBitCast(sym, to: Fn.self)
+                let sema = DispatchSemaphore(value: 0)
+                fn(DispatchQueue.global(qos: .userInitiated)) { playing in
+                    snap.isPlaying = playing
+                    sema.signal()
+                }
+                _ = sema.wait(timeout: .now() + 0.35)
+            }
+
+            if let sym = getInfoSym {
+                typealias Fn = @convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void
+                let fn = unsafeBitCast(sym, to: Fn.self)
+                let sema = DispatchSemaphore(value: 0)
+                fn(DispatchQueue.global(qos: .userInitiated)) { info in
+                    if !info.isEmpty {
+                        snap.hasData = true
+                        snap.title = (info["kMRMediaRemoteNowPlayingInfoTitle"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        snap.artist = (info["kMRMediaRemoteNowPlayingInfoArtist"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        let rate = (info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber)?.doubleValue ?? 0
+                        if rate > 0.05 { snap.isPlaying = true }
+                        let baseElapsed = (info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? NSNumber)?.doubleValue ?? 0
+                        let dur = (info["kMRMediaRemoteNowPlayingInfoDuration"] as? NSNumber)?.doubleValue ?? 0
+                        var adjElapsed = max(0, baseElapsed)
+                        if snap.isPlaying, let ts = info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date {
+                            let delta = max(0, min(600, Date().timeIntervalSince(ts)))
+                            adjElapsed += delta * (rate > 0.1 ? rate : 1.0)
+                        }
+                        if dur > 0 {
+                            adjElapsed = min(adjElapsed, dur)
+                            snap.durationMs = UInt64(dur * 1000.0)
+                        }
+                        snap.elapsedMs = UInt64(adjElapsed * 1000.0)
+                    }
+                    sema.signal()
+                }
+                _ = sema.wait(timeout: .now() + 0.35)
+            }
+            return snap
+        }
+    }
 
     static func isAccessibilityTrusted(prompt: Bool = false) -> Bool {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
@@ -58,9 +125,10 @@ enum MacBrowserMonitor {
             return false
         }
 
+        let nowPlaying = MediaRemoteLoader.shared.snapshot()
         let targetVol = shouldDuck ? (duckVolume ?? 0.20) : 1.0
 
-        // 1. WebKit / Safari browsers
+        // 1. WebKit / Safari browsers — ONLY check current active tab of front window (never stale background tabs!)
         for app in sortedApps {
             guard let bid = app.bundleIdentifier, !isExcludedApp(bid) else { continue }
             let low = bid.lowercased()
@@ -70,14 +138,15 @@ enum MacBrowserMonitor {
                     pid: app.processIdentifier,
                     browserName: app.localizedName ?? "Safari",
                     isFront: bid == frontBundle,
-                    duckVolume: targetVol
+                    duckVolume: targetVol,
+                    nowPlaying: nowPlaying
                 ) {
                     return snap
                 }
             }
         }
 
-        // 2. All Chromium-family browsers (Chrome, Edge, Brave, Cốc Cốc, Vivaldi, Opera, Arc...)
+        // 2. Chromium-family browsers — ONLY check active tab of front window
         for app in sortedApps {
             guard let bid = app.bundleIdentifier, !isExcludedApp(bid) else { continue }
             let low = bid.lowercased()
@@ -87,7 +156,8 @@ enum MacBrowserMonitor {
                     pid: app.processIdentifier,
                     browserName: app.localizedName ?? bid,
                     isFront: bid == frontBundle,
-                    duckVolume: targetVol
+                    duckVolume: targetVol,
+                    nowPlaying: nowPlaying
                 ) {
                     return snap
                 }
@@ -98,7 +168,9 @@ enum MacBrowserMonitor {
         let axTrusted = isAccessibilityTrusted(prompt: false)
         for app in sortedApps {
             guard let bid = app.bundleIdentifier, !isExcludedApp(bid) else { continue }
-            if axTrusted, let (title, rectNS) = readYouTubeWindowAX(pid: app.processIdentifier) {
+            if axTrusted, let (title, winRectNS, playerRectNS) = readYouTubeWindowAX(pid: app.processIdentifier) {
+                let rect = playerRectNS ?? winRectNS.map { estimateYouTubePlayerRect(fromWinBoundsNS: $0, isWatchPage: true) }
+                let isAd = detectAdFromNowPlaying(tabTitle: title, nowPlaying: nowPlaying)
                 return MacBrowserMedia(
                     detected: true,
                     browserName: app.localizedName ?? bid,
@@ -106,20 +178,21 @@ enum MacBrowserMonitor {
                     windowTitle: title,
                     url: nil,
                     videoId: nil,
-                    isPlaying: true,
-                    isAdPlaying: false,
-                    positionMs: 0,
-                    durationMs: 0,
+                    isPlaying: nowPlaying.hasData ? nowPlaying.isPlaying : true,
+                    isAdPlaying: isAd,
+                    positionMs: isAd ? 0 : nowPlaying.elapsedMs,
+                    durationMs: nowPlaying.durationMs,
                     supportsJsControl: false,
+                    hasPositionClock: nowPlaying.hasData,
                     safariJsBlocked: false,
                     isWindowFrontmostOrVisible: true,
-                    videoRectNS: rectNS,
+                    videoRectNS: rect,
                     isFullscreen: false
                 )
             }
         }
 
-        if let cgHit = readYouTubeFromCGWindows(runningApps: sortedApps) {
+        if let cgHit = readYouTubeFromCGWindows(runningApps: sortedApps, nowPlaying: nowPlaying) {
             return cgHit
         }
 
@@ -161,7 +234,8 @@ enum MacBrowserMonitor {
         pid: pid_t,
         browserName: String,
         isFront: Bool,
-        duckVolume: Float
+        duckVolume: Float,
+        nowPlaying: NowPlayingSnapshot
     ) -> MacBrowserMedia? {
         let volStr = String(format: "%.2f", min(max(duckVolume, 0.05), 1.0))
         let jsEscaped = ytProbeJavascript(volStr: volStr)
@@ -170,49 +244,27 @@ enum MacBrowserMonitor {
             if (count of windows) = 0 then return ""
             set foundUrl to ""
             set foundTitle to ""
-            set targetWin to 1
-            set targetTab to 1
             try
                 set u0 to URL of current tab of front window
-                if u0 contains "youtube.com" or u0 contains "youtu.be" then
+                if u0 contains "youtube.com/watch" or u0 contains "youtube.com/shorts" or u0 contains "youtube.com/live" or u0 contains "youtu.be/" then
                     set foundUrl to u0
                     set foundTitle to name of current tab of front window
-                    set targetTab to index of current tab of front window
                 end if
             end try
-            if foundUrl is "" then
-                repeat with wi from 1 to (count of windows)
-                    try
-                        set w to window wi
-                        set tabCount to count of tabs of w
-                        repeat with ti from 1 to tabCount
-                            set tu to URL of tab ti of w
-                            if tu contains "youtube.com/watch" or tu contains "youtube.com/shorts" or tu contains "youtu.be/" then
-                                set foundUrl to tu
-                                set foundTitle to name of tab ti of w
-                                set targetWin to wi
-                                set targetTab to ti
-                                exit repeat
-                            end if
-                        end repeat
-                    end try
-                    if foundUrl is not "" then exit repeat
-                end repeat
-            end if
             if foundUrl is "" then return ""
             set winBoundsStr to ""
             try
-                set b to bounds of window targetWin
+                set b to bounds of front window
                 set winBoundsStr to ((item 1 of b) as text) & "," & ((item 2 of b) as text) & "," & ((item 3 of b) as text) & "," & ((item 4 of b) as text)
             end try
             set jsRes to "JSBLOCKED"
             try
-                set jsRes to do JavaScript "\(jsEscaped)" in tab targetTab of window targetWin
+                set jsRes to do JavaScript "\(jsEscaped)" in current tab of front window
             end try
             return "YT~~~ADSEP~~~" & foundUrl & "~~~ADSEP~~~" & foundTitle & "~~~ADSEP~~~" & winBoundsStr & "~~~ADSEP~~~" & jsRes
         end tell
         """
-        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront)
+        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront, nowPlaying: nowPlaying)
     }
 
     private static func probeChromiumBrowser(
@@ -220,7 +272,8 @@ enum MacBrowserMonitor {
         pid: pid_t,
         browserName: String,
         isFront: Bool,
-        duckVolume: Float
+        duckVolume: Float,
+        nowPlaying: NowPlayingSnapshot
     ) -> MacBrowserMedia? {
         let volStr = String(format: "%.2f", min(max(duckVolume, 0.05), 1.0))
         let jsEscaped = ytProbeJavascript(volStr: volStr)
@@ -229,49 +282,27 @@ enum MacBrowserMonitor {
             if (count of windows) = 0 then return ""
             set foundUrl to ""
             set foundTitle to ""
-            set targetWin to 1
-            set targetTab to 1
             try
                 set u0 to URL of active tab of front window
-                if u0 contains "youtube.com" or u0 contains "youtu.be" then
+                if u0 contains "youtube.com/watch" or u0 contains "youtube.com/shorts" or u0 contains "youtube.com/live" or u0 contains "youtu.be/" then
                     set foundUrl to u0
                     set foundTitle to title of active tab of front window
-                    set targetTab to active tab index of front window
                 end if
             end try
-            if foundUrl is "" then
-                repeat with wi from 1 to (count of windows)
-                    try
-                        set w to window wi
-                        set tabCount to count of tabs of w
-                        repeat with ti from 1 to tabCount
-                            set tu to URL of tab ti of w
-                            if tu contains "youtube.com/watch" or tu contains "youtube.com/shorts" or tu contains "youtu.be/" then
-                                set foundUrl to tu
-                                set foundTitle to title of tab ti of w
-                                set targetWin to wi
-                                set targetTab to ti
-                                exit repeat
-                            end if
-                        end repeat
-                    end try
-                    if foundUrl is not "" then exit repeat
-                end repeat
-            end if
             if foundUrl is "" then return ""
             set winBoundsStr to ""
             try
-                set b to bounds of window targetWin
+                set b to bounds of front window
                 set winBoundsStr to ((item 1 of b) as text) & "," & ((item 2 of b) as text) & "," & ((item 3 of b) as text) & "," & ((item 4 of b) as text)
             end try
             set jsRes to "JSBLOCKED"
             try
-                set jsRes to execute tab targetTab of window targetWin javascript "\(jsEscaped)"
+                set jsRes to execute active tab of front window javascript "\(jsEscaped)"
             end try
             return "YT~~~ADSEP~~~" & foundUrl & "~~~ADSEP~~~" & foundTitle & "~~~ADSEP~~~" & winBoundsStr & "~~~ADSEP~~~" & jsRes
         end tell
         """
-        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront)
+        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront, nowPlaying: nowPlaying)
     }
 
     private static func convertTopDownToAppKitRect(x: CGFloat, yTop: CGFloat, width: CGFloat, height: CGFloat) -> NSRect {
@@ -290,20 +321,79 @@ enum MacBrowserMonitor {
         return convertTopDownToAppKitRect(x: l, yTop: t, width: r - l, height: b - t)
     }
 
+    /// Estimates the YouTube 16:9 `#movie_player` bounding rectangle inside a browser window
+    /// when DOM JS and Accessibility tree inspection are unavailable.
+    private static func estimateYouTubePlayerRect(fromWinBoundsNS win: NSRect, isWatchPage: Bool) -> NSRect {
+        if let scr = NSScreen.screens.first(where: { $0.frame.intersects(win) }) ?? NSScreen.main {
+            if win.width >= scr.frame.width - 8 && win.height >= scr.frame.height - 8 {
+                return win
+            }
+        }
+        let chromeTop: CGFloat = 88
+        let webTop = win.maxY - chromeTop
+        let webH = max(240, win.height - chromeTop)
+        let playerW: CGFloat
+        let playerX: CGFloat
+        let topPad: CGFloat
+        if win.width >= 1016 {
+            // Desktop 2-column YouTube layout (video on upper-left, suggestions column on right ~426pt)
+            let maxByWidth = max(460, win.width - 474)
+            let maxByHeight = max(320, (webH - 110) * (16.0 / 9.0))
+            playerW = min(maxByWidth, maxByHeight)
+            playerX = win.minX + 24
+            topPad = 24
+        } else {
+            playerW = max(280, win.width - 32)
+            playerX = win.minX + 16
+            topPad = 16
+        }
+        let playerH = (playerW * 9.0 / 16.0).rounded()
+        let playerBottomY = max(win.minY + 12, webTop - topPad - playerH)
+        return NSRect(x: playerX.rounded(), y: playerBottomY.rounded(), width: playerW.rounded(), height: playerH)
+    }
+
+    private static func cleanTabBaseTitle(_ title: String) -> String {
+        var t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = t.range(of: " - youtube", options: [.caseInsensitive, .backwards]) {
+            t = String(t[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return t.lowercased()
+    }
+
+    private static func detectAdFromNowPlaying(tabTitle: String, nowPlaying: NowPlayingSnapshot) -> Bool {
+        guard nowPlaying.hasData else { return false }
+        let np = nowPlaying.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if np.isEmpty { return false }
+        if np.contains("advertisement") || np.contains("sponsored") || np.contains("quảng cáo") {
+            return true
+        }
+        let tabBase = cleanTabBaseTitle(tabTitle)
+        guard tabBase.count >= 4, np.count >= 3 else { return false }
+        if tabBase == np || tabBase.contains(np) || np.contains(tabBase) {
+            return false
+        }
+        // Check significant word overlap before declaring mismatch (ad titles differ completely from video title!)
+        let npWords = Set(np.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 2 })
+        let tabWords = Set(tabBase.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 2 })
+        if npWords.isEmpty || tabWords.isEmpty { return false }
+        let overlap = npWords.intersection(tabWords).count
+        return overlap == 0
+    }
+
     private static func parseAppleScriptResult(
         _ output: String?,
         bundleId: String,
         pid: pid_t,
         browserName: String,
-        isFront: Bool
+        isFront: Bool,
+        nowPlaying: NowPlayingSnapshot
     ) -> MacBrowserMedia? {
         guard let output, !output.isEmpty else { return nil }
         let outer = output.components(separatedBy: "~~~ADSEP~~~")
-        // Format: YT ~~~ADSEP~~~ url ~~~ADSEP~~~ title ~~~ADSEP~~~ l,t,r,b ~~~ADSEP~~~ jsRes
         guard outer.count >= 5, outer[0] == "YT" else { return nil }
         let url = outer[1]
         let title = outer[2]
-        let winBounds = parseBoundsCSV(outer[3])
+        let winBounds = parseBoundsCSV(outer[3]) ?? cgWindowBoundsForPid(pid: pid)
         let vid = AutoDubCoreBridge.shared.extractVideoId(url)
 
         var playing = false
@@ -311,14 +401,16 @@ enum MacBrowserMonitor {
         var posMs: UInt64 = 0
         var durMs: UInt64 = 0
         var hasJs = false
+        var hasClock = false
         var jsBlocked = false
-        var videoRectNS: NSRect? = winBounds ?? cgWindowBoundsForPid(pid: pid)
+        var videoRectNS: NSRect?
         var isFullscreen = false
 
         let jsField = outer[4]
         let jsParts = jsField.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         if jsParts.count >= 9 {
             hasJs = true
+            hasClock = true
             playing = jsParts[0] == "1"
             posMs = UInt64(jsParts[1]) ?? 0
             durMs = UInt64(jsParts[2]) ?? 0
@@ -337,7 +429,26 @@ enum MacBrowserMonitor {
             isFullscreen = jsParts[8] == "1"
         } else if jsField == "JSBLOCKED" {
             jsBlocked = true
-            playing = true
+            // Fall back cleanly to macOS MediaRemote NowPlaying + estimated YouTube player rect!
+            isAd = detectAdFromNowPlaying(tabTitle: title, nowPlaying: nowPlaying)
+            if nowPlaying.hasData {
+                hasClock = true
+                playing = nowPlaying.isPlaying
+                posMs = isAd ? 0 : nowPlaying.elapsedMs
+                durMs = nowPlaying.durationMs
+            } else {
+                playing = true
+            }
+            if isAccessibilityTrusted(prompt: false),
+               let (_, _, axPlayerRect) = readYouTubeWindowAX(pid: pid),
+               let pr = axPlayerRect
+            {
+                videoRectNS = pr
+            }
+        }
+
+        if videoRectNS == nil, let wb = winBounds {
+            videoRectNS = estimateYouTubePlayerRect(fromWinBoundsNS: wb, isWatchPage: true)
         }
 
         if let rect = videoRectNS,
@@ -360,6 +471,7 @@ enum MacBrowserMonitor {
             positionMs: posMs,
             durationMs: durMs,
             supportsJsControl: hasJs,
+            hasPositionClock: hasClock,
             safariJsBlocked: jsBlocked,
             isWindowFrontmostOrVisible: isFront || playing,
             videoRectNS: videoRectNS,
@@ -392,7 +504,43 @@ enum MacBrowserMonitor {
         return nil
     }
 
-    private static func readYouTubeWindowAX(pid: pid_t) -> (String, NSRect?)? {
+    private static func axRect(_ el: AXUIElement) -> NSRect? {
+        var posRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success,
+              AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let pVal = posRef, let sVal = sizeRef
+        else { return nil }
+        var pt = CGPoint.zero
+        var sz = CGSize.zero
+        AXValueGetValue(pVal as! AXValue, .cgPoint, &pt)
+        AXValueGetValue(sVal as! AXValue, .cgSize, &sz)
+        guard sz.width >= 200, sz.height >= 120 else { return nil }
+        return convertTopDownToAppKitRect(x: pt.x, yTop: pt.y, width: sz.width, height: sz.height)
+    }
+
+    private static func findMoviePlayerAX(root: AXUIElement, depth: Int = 0) -> NSRect? {
+        if depth > 12 { return nil }
+        var domIdRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, "AXDOMIdentifier" as CFString, &domIdRef) == .success,
+           let domId = domIdRef as? String,
+           domId == "movie_player"
+        {
+            return axRect(root)
+        }
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement]
+        else { return nil }
+        for child in children.prefix(24) {
+            if let hit = findMoviePlayerAX(root: child, depth: depth + 1) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    private static func readYouTubeWindowAX(pid: pid_t) -> (String, NSRect?, NSRect?)? {
         let appElem = AXUIElementCreateApplication(pid)
         var windowsRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &windowsRef) == .success,
@@ -405,28 +553,15 @@ enum MacBrowserMonitor {
                let title = titleRef as? String,
                title.localizedCaseInsensitiveContains("youtube")
             {
-                var posRef: CFTypeRef?
-                var sizeRef: CFTypeRef?
-                var rectNS: NSRect?
-                if AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef) == .success,
-                   AXUIElementCopyAttributeValue(win, kAXSizeAttribute as CFString, &sizeRef) == .success,
-                   let pVal = posRef, let sVal = sizeRef
-                {
-                    var pt = CGPoint.zero
-                    var sz = CGSize.zero
-                    AXValueGetValue(pVal as! AXValue, .cgPoint, &pt)
-                    AXValueGetValue(sVal as! AXValue, .cgSize, &sz)
-                    if sz.width >= 300, sz.height >= 200 {
-                        rectNS = convertTopDownToAppKitRect(x: pt.x, yTop: pt.y, width: sz.width, height: sz.height)
-                    }
-                }
-                return (title, rectNS ?? cgWindowBoundsForPid(pid: pid))
+                let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
+                let playerRect = findMoviePlayerAX(root: win)
+                return (title, winRect, playerRect)
             }
         }
         return nil
     }
 
-    private static func readYouTubeFromCGWindows(runningApps: [NSRunningApplication]) -> MacBrowserMedia? {
+    private static func readYouTubeFromCGWindows(runningApps: [NSRunningApplication], nowPlaying: NowPlayingSnapshot) -> MacBrowserMedia? {
         guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
@@ -446,8 +581,10 @@ enum MacBrowserMonitor {
                let w = dict["Width"] as? CGFloat,
                let h = dict["Height"] as? CGFloat
             {
-                rectNS = convertTopDownToAppKitRect(x: x, yTop: y, width: w, height: h)
+                let winRect = convertTopDownToAppKitRect(x: x, yTop: y, width: w, height: h)
+                rectNS = estimateYouTubePlayerRect(fromWinBoundsNS: winRect, isWatchPage: true)
             }
+            let isAd = detectAdFromNowPlaying(tabTitle: winName, nowPlaying: nowPlaying)
             return MacBrowserMedia(
                 detected: true,
                 browserName: app.localizedName ?? bid,
@@ -455,11 +592,12 @@ enum MacBrowserMonitor {
                 windowTitle: winName,
                 url: nil,
                 videoId: nil,
-                isPlaying: true,
-                isAdPlaying: false,
-                positionMs: 0,
-                durationMs: 0,
+                isPlaying: nowPlaying.hasData ? nowPlaying.isPlaying : true,
+                isAdPlaying: isAd,
+                positionMs: isAd ? 0 : nowPlaying.elapsedMs,
+                durationMs: nowPlaying.durationMs,
                 supportsJsControl: false,
+                hasPositionClock: nowPlaying.hasData,
                 safariJsBlocked: false,
                 isWindowFrontmostOrVisible: true,
                 videoRectNS: rectNS,

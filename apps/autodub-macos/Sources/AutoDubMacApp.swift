@@ -252,7 +252,7 @@ final class AutoDubViewModel: ObservableObject {
         updateCurrentSubtitle(active: active, posMs: posMs)
         translateLookaheadIfNeeded(active: active, posMs: posMs)
 
-        if !detectedMedia.isPlaying && detectedMedia.supportsJsControl {
+        if !detectedMedia.isPlaying && detectedMedia.hasPositionClock {
             if speech.isSpeaking {
                 lastSpokenIdx = active.segments.lastIndex(where: { $0.endMs < posMs })
                 speech.stop()

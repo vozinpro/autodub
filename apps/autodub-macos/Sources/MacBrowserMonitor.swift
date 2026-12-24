@@ -149,6 +149,7 @@ enum MacBrowserMonitor {
                     browserName: app.localizedName ?? "Safari",
                     isFront: bid == frontBundle,
                     duckVolume: targetVol,
+                    shouldDuck: shouldDuck,
                     nowPlaying: nowPlaying
                 ) {
                     return snap
@@ -167,6 +168,7 @@ enum MacBrowserMonitor {
                     browserName: app.localizedName ?? bid,
                     isFront: bid == frontBundle,
                     duckVolume: targetVol,
+                    shouldDuck: shouldDuck,
                     nowPlaying: nowPlaying
                 ) {
                     return snap
@@ -254,6 +256,7 @@ enum MacBrowserMonitor {
         browserName: String,
         isFront: Bool,
         duckVolume: Float,
+        shouldDuck: Bool,
         nowPlaying: NowPlayingSnapshot
     ) -> MacBrowserMedia? {
         let volStr = String(format: "%.2f", min(max(duckVolume, 0.05), 1.0))
@@ -283,7 +286,7 @@ enum MacBrowserMonitor {
             return "YT~~~ADSEP~~~" & foundUrl & "~~~ADSEP~~~" & foundTitle & "~~~ADSEP~~~" & winBoundsStr & "~~~ADSEP~~~" & jsRes
         end tell
         """
-        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront, nowPlaying: nowPlaying)
+        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront, duckVolume: duckVolume, shouldDuck: shouldDuck, nowPlaying: nowPlaying)
     }
 
     private static func probeChromiumBrowser(
@@ -292,6 +295,7 @@ enum MacBrowserMonitor {
         browserName: String,
         isFront: Bool,
         duckVolume: Float,
+        shouldDuck: Bool,
         nowPlaying: NowPlayingSnapshot
     ) -> MacBrowserMedia? {
         let volStr = String(format: "%.2f", min(max(duckVolume, 0.05), 1.0))
@@ -321,7 +325,7 @@ enum MacBrowserMonitor {
             return "YT~~~ADSEP~~~" & foundUrl & "~~~ADSEP~~~" & foundTitle & "~~~ADSEP~~~" & winBoundsStr & "~~~ADSEP~~~" & jsRes
         end tell
         """
-        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront, nowPlaying: nowPlaying)
+        return parseAppleScriptResult(runAppleScript(script), bundleId: bundleId, pid: pid, browserName: browserName, isFront: isFront, duckVolume: duckVolume, shouldDuck: shouldDuck, nowPlaying: nowPlaying)
     }
 
     private static func convertTopDownToAppKitRect(x: CGFloat, yTop: CGFloat, width: CGFloat, height: CGFloat) -> NSRect {
@@ -405,6 +409,8 @@ enum MacBrowserMonitor {
         pid: pid_t,
         browserName: String,
         isFront: Bool,
+        duckVolume: Float,
+        shouldDuck: Bool,
         nowPlaying: NowPlayingSnapshot
     ) -> MacBrowserMedia? {
         guard let output, !output.isEmpty else { return nil }
@@ -484,6 +490,14 @@ enum MacBrowserMonitor {
                 if let axDur = axPlayer.durationMs, durMs == 0 {
                     durMs = axDur
                 }
+                applyVolumeDuckAX(
+                    pid: pid,
+                    slider: axPlayer.volumeSlider,
+                    currentPct: axPlayer.volumePct,
+                    shouldDuck: shouldDuck && !isAd && playing,
+                    duckPct: Int(min(90, max(5, duckVolume * 100))),
+                    diag: &diagLines
+                )
             }
             writeAXDiag(diagLines.joined(separator: "\n"))
         }
@@ -566,6 +580,130 @@ enum MacBrowserMonitor {
         var isPlaying: Bool? = nil
         var positionMs: UInt64?
         var durationMs: UInt64?
+        var volumeSlider: AXUIElement?
+        var volumePct: Int?
+    }
+
+    private final class VolumeDuckTracker: @unchecked Sendable {
+        static let shared = VolumeDuckTracker()
+        private let lock = NSLock()
+        private var savedOriginalPct: [pid_t: Int] = [:]
+        private var lastAttemptAt: [pid_t: Date] = [:]
+        private var lastAttemptDuck: [pid_t: Bool] = [:]
+        private var setValueFailedForPid: Set<pid_t> = []
+
+        func apply(
+            pid: pid_t,
+            slider: AXUIElement?,
+            currentPct: Int?,
+            shouldDuck: Bool,
+            duckPct: Int,
+            diag: inout [String]
+        ) {
+            guard let slider, let cur = currentPct else { return }
+            lock.lock()
+            let now = Date()
+            if lastAttemptDuck[pid] == shouldDuck,
+               let last = lastAttemptAt[pid],
+               now.timeIntervalSince(last) < 0.65
+            {
+                let orig = savedOriginalPct[pid]
+                lock.unlock()
+                diag.append("volPct=\(cur) targetDuck=\(shouldDuck ? duckPct : (orig ?? cur)) throttled")
+                return
+            }
+            lastAttemptDuck[pid] = shouldDuck
+
+            if shouldDuck {
+                if savedOriginalPct[pid] == nil && cur > duckPct + 8 {
+                    savedOriginalPct[pid] = cur
+                }
+                guard cur > duckPct + 6 else {
+                    lock.unlock()
+                    diag.append("volPct=\(cur) duckedOK")
+                    return
+                }
+                lastAttemptAt[pid] = now
+                let useDecrement = setValueFailedForPid.contains(pid)
+                lock.unlock()
+
+                var settable: DarwinBoolean = false
+                let canSet = AXUIElementIsAttributeSettable(slider, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
+                if !useDecrement && canSet {
+                    let err = AXUIElementSetAttributeValue(slider, kAXValueAttribute as CFString, NSNumber(value: duckPct))
+                    diag.append("volPct=\(cur) settable=\(canSet) setValue(\(duckPct)) err=\(err.rawValue)")
+                    // Re-check immediately whether WebKit actually updated aria-valuenow
+                    var afterRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(slider, kAXValueAttribute as CFString, &afterRef) == .success,
+                       let afterNum = (afterRef as? NSNumber)?.intValue,
+                       afterNum > duckPct + 8
+                    {
+                        lock.lock()
+                        setValueFailedForPid.insert(pid)
+                        lock.unlock()
+                        stepVolumeSlider(slider: slider, targetPct: duckPct, currentPct: cur, diag: &diag)
+                    }
+                } else {
+                    stepVolumeSlider(slider: slider, targetPct: duckPct, currentPct: cur, diag: &diag)
+                }
+            } else {
+                guard let orig = savedOriginalPct[pid] else {
+                    lock.unlock()
+                    return
+                }
+                if cur >= orig - 6 {
+                    savedOriginalPct.removeValue(forKey: pid)
+                    lock.unlock()
+                    diag.append("volPct=\(cur) restoredOK")
+                    return
+                }
+                lastAttemptAt[pid] = now
+                let useInc = setValueFailedForPid.contains(pid)
+                lock.unlock()
+
+                var settable: DarwinBoolean = false
+                let canSet = AXUIElementIsAttributeSettable(slider, kAXValueAttribute as CFString, &settable) == .success && settable.boolValue
+                if !useInc && canSet {
+                    let err = AXUIElementSetAttributeValue(slider, kAXValueAttribute as CFString, NSNumber(value: orig))
+                    diag.append("volPct=\(cur) restoreSet(\(orig)) err=\(err.rawValue)")
+                } else {
+                    stepVolumeSlider(slider: slider, targetPct: orig, currentPct: cur, diag: &diag)
+                }
+                lock.lock()
+                savedOriginalPct.removeValue(forKey: pid)
+                lock.unlock()
+            }
+        }
+
+        private func stepVolumeSlider(slider: AXUIElement, targetPct: Int, currentPct: Int, diag: inout [String]) {
+            let diff = targetPct - currentPct
+            let steps = min(16, max(1, (abs(diff) + 4) / 5))
+            let action = diff < 0 ? kAXDecrementAction : kAXIncrementAction
+            var lastErr: AXError = .success
+            for _ in 0..<steps {
+                lastErr = AXUIElementPerformAction(slider, action as CFString)
+                if lastErr != .success { break }
+            }
+            diag.append("volStep action=\(diff < 0 ? "DEC" : "INC") steps=\(steps) err=\(lastErr.rawValue)")
+        }
+    }
+
+    private static func applyVolumeDuckAX(
+        pid: pid_t,
+        slider: AXUIElement?,
+        currentPct: Int?,
+        shouldDuck: Bool,
+        duckPct: Int,
+        diag: inout [String]
+    ) {
+        VolumeDuckTracker.shared.apply(
+            pid: pid,
+            slider: slider,
+            currentPct: currentPct,
+            shouldDuck: shouldDuck,
+            duckPct: duckPct,
+            diag: &diag
+        )
     }
 
     private static func parseClockStringToMs(_ raw: String) -> UInt64? {
@@ -723,6 +861,18 @@ enum MacBrowserMonitor {
                 AXValueGetValue(sv as! AXValue, .cgSize, &sz)
                 if sz.width > 4 && sz.height > 4 {
                     info.isAd = true
+                }
+            }
+        }
+
+        if classes.contains("ytp-volume-panel") {
+            info.volumeSlider = root
+            var valRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, kAXValueAttribute as CFString, &valRef) == .success {
+                if let v = (valRef as? NSNumber)?.doubleValue {
+                    info.volumePct = Int(v.rounded())
+                } else if let s = valRef as? String, let v = Double(s) {
+                    info.volumePct = Int(v.rounded())
                 }
             }
         }

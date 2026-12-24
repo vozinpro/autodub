@@ -182,7 +182,7 @@ final class AutoDubViewModel: ObservableObject {
 
         accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: false)
 
-        let shouldDuck = autoDetectEnabled && voiceEnabled && (session?.alreadyTargetLang == false) && browser.isPlaying
+        let shouldDuck = autoDetectEnabled && voiceEnabled && (session?.alreadyTargetLang == false) && browser.isPlaying && !browser.isAdPlaying
         let duckVal = duckVolume
         let prefBundle = browser.bundleId.isEmpty ? nil : browser.bundleId
         let detectedMedia = await Task.detached(priority: .utility) {

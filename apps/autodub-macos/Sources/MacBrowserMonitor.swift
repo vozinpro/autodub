@@ -480,6 +480,9 @@ enum MacBrowserMonitor {
                 if axPlayer.isAd {
                     isAd = true
                 }
+                if axPlayer.isFullscreen {
+                    isFullscreen = true
+                }
                 if let axPlay = axPlayer.isPlaying {
                     playing = axPlay
                 }
@@ -509,8 +512,11 @@ enum MacBrowserMonitor {
         if let rect = videoRectNS,
            let scr = NSScreen.screens.first(where: { $0.frame.intersects(rect) }) ?? NSScreen.main
         {
-            if rect.width >= scr.frame.width - 8 && rect.height >= scr.frame.height - 8 {
+            if isFullscreen || (rect.width >= scr.frame.width - 24 && rect.height >= scr.frame.height - 72) {
                 isFullscreen = true
+                if rect.width < scr.frame.width - 24 || rect.height < scr.frame.height - 72 {
+                    videoRectNS = scr.frame
+                }
             }
         }
 
@@ -577,6 +583,7 @@ enum MacBrowserMonitor {
     private struct AXPlayerInfo {
         var rect: NSRect?
         var isAd: Bool = false
+        var isFullscreen: Bool = false
         var isPlaying: Bool? = nil
         var positionMs: UInt64?
         var durationMs: UInt64?
@@ -761,6 +768,7 @@ enum MacBrowserMonitor {
                let classes = clsRef as? [String]
             {
                 info.isAd = classes.contains("ad-showing") || classes.contains("ad-interrupting")
+                info.isFullscreen = classes.contains("ytp-fullscreen")
                 if classes.contains("playing-mode") {
                     info.isPlaying = true
                 } else if classes.contains("paused-mode") {
@@ -944,23 +952,57 @@ enum MacBrowserMonitor {
             return nil
         }
         diag.append("axWindows count=\(windows.count)")
-        for (idx, win) in windows.enumerated() {
+        // Prioritize any fullscreen Safari/browser window first (HTML5 fullscreen windows can have an empty AXTitle).
+        let orderedWindows = windows.sorted { a, b in
+            var fsA: CFTypeRef?; var fsB: CFTypeRef?
+            let aFull = (AXUIElementCopyAttributeValue(a, "AXFullScreen" as CFString, &fsA) == .success) && ((fsA as? NSNumber)?.boolValue == true)
+            let bFull = (AXUIElementCopyAttributeValue(b, "AXFullScreen" as CFString, &fsB) == .success) && ((fsB as? NSNumber)?.boolValue == true)
+            if aFull != bFull { return aFull }
+            return false
+        }
+        var fullscreenFallbackRect: NSRect?
+        for (idx, win) in orderedWindows.enumerated() {
             var titleRef: CFTypeRef?
             let title = (AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef) == .success) ? (titleRef as? String ?? "") : ""
-            diag.append("win[\(idx)] title=\(title)")
+            var fsRef: CFTypeRef?
+            let winIsFull = (AXUIElementCopyAttributeValue(win, "AXFullScreen" as CFString, &fsRef) == .success) && ((fsRef as? NSNumber)?.boolValue == true)
+            let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
+            let looksFullscreenRect: Bool = {
+                guard let wr = winRect,
+                      let scr = NSScreen.screens.first(where: { $0.frame.intersects(wr) }) ?? NSScreen.main
+                else { return false }
+                return wr.width >= scr.frame.width - 24 && wr.height >= scr.frame.height - 72
+            }()
+            diag.append("win[\(idx)] full=\(winIsFull || looksFullscreenRect) title=\(title)")
+            if winIsFull || looksFullscreenRect, let wr = winRect {
+                fullscreenFallbackRect = wr
+            }
             let matchesExpected = expectedTitle.map { !$0.isEmpty && title == $0 } ?? false
-            if !matchesExpected && !title.localizedCaseInsensitiveContains("youtube") {
+            if !winIsFull && !looksFullscreenRect && !matchesExpected && !title.localizedCaseInsensitiveContains("youtube") {
                 continue
             }
             if let wa = findWebAreaAX(root: win) {
-                let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
                 var budget = 6000
-                let playerInfo = findMoviePlayerAX(root: wa, depth: 0, budget: &budget, diag: &diag)
+                var playerInfo = findMoviePlayerAX(root: wa, depth: 0, budget: &budget, diag: &diag)
+                if winIsFull || looksFullscreenRect || fullscreenFallbackRect != nil {
+                    playerInfo.isFullscreen = true
+                    if let fr = fullscreenFallbackRect {
+                        playerInfo.rect = fr
+                    } else if playerInfo.rect == nil {
+                        playerInfo.rect = winRect
+                    }
+                }
                 diag.append("budgetLeft=\(budget)")
                 return (title, winRect, playerInfo)
             } else {
                 diag.append("no AXWebArea in win[\(idx)]")
             }
+        }
+        if let fr = fullscreenFallbackRect {
+            var fallbackInfo = AXPlayerInfo()
+            fallbackInfo.isFullscreen = true
+            fallbackInfo.rect = fr
+            return (expectedTitle ?? "YouTube", fr, fallbackInfo)
         }
         return nil
     }

@@ -33,6 +33,7 @@ final class SubtitleOverlayController {
     private var lastAppliedRect: NSRect = .zero
     private var lastAutoOrigin: NSPoint?
     private var lastVideoId: String?
+    private var lastIsFullscreen: Bool?
     private var userDragOffset: CGSize = .zero
     private var isDragging = false
 
@@ -49,6 +50,11 @@ final class SubtitleOverlayController {
 
         if lastVideoId != state.session?.videoId {
             lastVideoId = state.session?.videoId
+            lastAppliedRect = .zero
+        }
+        if lastIsFullscreen != state.browser.isFullscreen {
+            lastIsFullscreen = state.browser.isFullscreen
+            userDragOffset = .zero
             lastAppliedRect = .zero
         }
 
@@ -97,8 +103,8 @@ final class SubtitleOverlayController {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
-        // Status bar level ensures the subtitle overlay stays visible even above native macOS Fullscreen browser Spaces.
-        p.level = .statusBar
+        // PopUpMenu level ensures the subtitle overlay stays visible above native macOS Fullscreen browser Spaces & HUD.
+        p.level = .popUpMenu
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isMovable = true
         p.isMovableByWindowBackground = true
@@ -118,7 +124,7 @@ final class SubtitleOverlayController {
         let desiredW = min(max(rect.width * 0.78, 360), min(860, rect.width - 20))
         let desiredH = max(92, min(148, panel.frame.height))
         let baseX = max(bounds.minX + 8, min(rect.midX - desiredW / 2, bounds.maxX - desiredW - 8))
-        let bottomPad: CGFloat = state.browser.isFullscreen ? 62 : 18
+        let bottomPad: CGFloat = state.browser.isFullscreen ? 44 : 18
         let baseY = max(bounds.minY + 8, min(rect.minY + bottomPad, bounds.maxY - desiredH - 8))
         lastAutoOrigin = NSPoint(x: baseX.rounded(), y: baseY.rounded())
 

@@ -1,0 +1,4 @@
+module AutodubFFI {
+    header "autodub_ffi.h"
+    export *
+}

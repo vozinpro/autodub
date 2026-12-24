@@ -1,0 +1,511 @@
+import AppKit
+import Combine
+import Foundation
+import SwiftUI
+
+@MainActor
+final class AutoDubViewModel: ObservableObject {
+    @Published var autoDetectEnabled: Bool { didSet { UserDefaults.standard.set(autoDetectEnabled, forKey: "autoDetect") } }
+    @Published var voiceEnabled: Bool { didSet { UserDefaults.standard.set(voiceEnabled, forKey: "voiceEnabled"); if !voiceEnabled { speech.stop() } } }
+    @Published var showOverlay: Bool { didSet { UserDefaults.standard.set(showOverlay, forKey: "showOverlay"); overlay.update(state: self) } }
+    @Published var targetLang: String { didSet { UserDefaults.standard.set(targetLang, forKey: "targetLang"); reloadForLanguageChange() } }
+    @Published var voicePref: String { didSet { UserDefaults.standard.set(voicePref, forKey: "voicePref") } }
+    @Published var speechRate: Float { didSet { UserDefaults.standard.set(speechRate, forKey: "speechRate") } }
+    @Published var overlayOpacity: Float { didSet { UserDefaults.standard.set(overlayOpacity, forKey: "overlayOpacity") } }
+    @Published var fontSize: CGFloat { didSet { UserDefaults.standard.set(Double(fontSize), forKey: "fontSize") } }
+    @Published var duckVolume: Float { didSet { UserDefaults.standard.set(duckVolume, forKey: "duckVolume") } }
+
+    @Published var browser = MacBrowserMedia()
+    @Published var session: LoadedSession?
+    @Published var phase: String = "Đang chờ bạn mở YouTube trên Safari / Chrome / Cốc Cốc..."
+    @Published var primarySubtitleText: String = "Mở YouTube để Auto Dub tự động thuyết minh..."
+    @Published var secondarySubtitleText: String = ""
+    @Published var isSpeaking: Bool = false
+    @Published var calibratedRate: Float = 1.20
+    @Published var rateLocked: Bool = false
+    @Published var loadingKey: String?
+    @Published var errorText: String?
+    @Published var languages: [SupportedLanguage] = []
+    @Published var accessibilityGranted: Bool = false
+
+    private let bridge = AutoDubCoreBridge.shared
+    private let speech = NativeSpeechEngine()
+    private let overlay = SubtitleOverlayController()
+    private var timer: Timer?
+    private var tickBusy = false
+    private var titleToVideoId: [String: String] = [:]
+    private var failedCooldown: [String: Date] = [:]
+    private var lastSpokenIdx: Int?
+    private var calibStartedAt: Date?
+    private var translatingWindow = false
+    private var lastPosMs: UInt64 = 0
+    private var fallbackClockMs: UInt64 = 0
+    private var lastTickDate = Date()
+
+    var overlayVisibleNow: Bool {
+        guard autoDetectEnabled, showOverlay else { return false }
+        if let sess = session, sess.alreadyTargetLang { return false }
+        return browser.detected && (browser.isPlaying || loadingKey != nil || session != nil)
+    }
+
+    var overlayBadgeText: String {
+        let lang = targetLang.uppercased()
+        let pace = String(format: "%.2fx", calibratedRate)
+        if loadingKey != nil { return "Auto Dub · \(lang) · Đang tải phụ đề..." }
+        if !rateLocked && session != nil { return "Auto Dub · \(lang) · Đang căn tốc độ (\(pace))" }
+        return "Auto Dub · \(lang) · \(speech.availableVoicesSummary(for: targetLang)) · \(pace)"
+    }
+
+    init() {
+        let d = UserDefaults.standard
+        self.autoDetectEnabled = d.object(forKey: "autoDetect") as? Bool ?? true
+        self.voiceEnabled = d.object(forKey: "voiceEnabled") as? Bool ?? true
+        self.showOverlay = d.object(forKey: "showOverlay") as? Bool ?? true
+        self.targetLang = d.string(forKey: "targetLang") ?? "vi"
+        self.voicePref = d.string(forKey: "voicePref") ?? "auto"
+        self.speechRate = d.object(forKey: "speechRate") as? Float ?? 1.0
+        self.overlayOpacity = d.object(forKey: "overlayOpacity") as? Float ?? 0.80
+        let savedFont = d.double(forKey: "fontSize")
+        self.fontSize = savedFont > 10 ? CGFloat(savedFont) : 16
+        self.duckVolume = d.object(forKey: "duckVolume") as? Float ?? 0.20
+
+        self.languages = bridge.supportedLanguages()
+        self.accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: false)
+
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("AutoDubTranslate", isDirectory: true)
+        if let dir = appSupport {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            bridge.analyticsInit(
+                storageDir: dir.path,
+                platform: "macos",
+                targetLang: self.targetLang,
+                voiceEngine: self.voicePref
+            )
+        }
+
+        speech.onSpeechFinished = { [weak self] in
+            self?.isSpeaking = false
+        }
+        startMonitorLoop()
+    }
+
+    func requestAccessibility() {
+        accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: true)
+    }
+
+    func stopSpeechNow() {
+        speech.stop()
+        isSpeaking = false
+    }
+
+    func openSupportURL(_ urlStr: String) {
+        if let url = URL(string: urlStr) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func copyDiagnostics() {
+        let diag = """
+        Auto Dub Translate macOS v\(bridge.version())
+        Browser: \(browser.browserName) (\(browser.videoId ?? "none"))
+        Lang: \(targetLang) | Voice: \(speech.availableVoicesSummary(for: targetLang))
+        Rate: \(calibratedRate)x (locked=\(rateLocked))
+        Phase: \(phase)
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(diag, forType: .string)
+    }
+
+    private func reloadForLanguageChange() {
+        speech.stop()
+        isSpeaking = false
+        session = nil
+        lastSpokenIdx = nil
+        calibStartedAt = nil
+        rateLocked = false
+    }
+
+    private func startMonitorLoop() {
+        timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.tick()
+            }
+        }
+    }
+
+    private func tick() async {
+        guard !tickBusy else { return }
+        tickBusy = true
+        defer {
+            tickBusy = false
+            overlay.update(state: self)
+        }
+
+        accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: false)
+
+        let shouldDuck = autoDetectEnabled && voiceEnabled && (session?.alreadyTargetLang == false) && browser.isPlaying
+        let duckVal = duckVolume
+        let detectedMedia = await Task.detached(priority: .utility) {
+            MacBrowserMonitor.detectActiveYouTube(duckVolume: duckVal, shouldDuck: shouldDuck)
+        }.value
+
+        let elapsedMs = UInt64(max(0, Date().timeIntervalSince(lastTickDate) * 1000))
+        lastTickDate = Date()
+        browser = detectedMedia
+
+        if let vid = detectedMedia.videoId, !detectedMedia.windowTitle.isEmpty {
+            titleToVideoId[detectedMedia.windowTitle] = vid
+        }
+
+        if detectedMedia.positionMs > 0 {
+            let jumpedBack = lastPosMs > 0 && detectedMedia.positionMs + 1500 < lastPosMs
+            let jumpedForward = lastPosMs > 0 && detectedMedia.positionMs > lastPosMs + 6500
+            if jumpedBack || jumpedForward {
+                let newPos = detectedMedia.positionMs
+                lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < newPos })
+                speech.stop()
+                isSpeaking = false
+            }
+            lastPosMs = detectedMedia.positionMs
+            fallbackClockMs = detectedMedia.positionMs
+        } else if detectedMedia.isPlaying {
+            fallbackClockMs &+= elapsedMs
+        }
+
+        guard autoDetectEnabled else {
+            phase = "Auto Dub đang tạm tắt"
+            speech.stop()
+            isSpeaking = false
+            return
+        }
+
+        let resolvedVid = detectedMedia.videoId ?? titleToVideoId[detectedMedia.windowTitle]
+        if let vid = resolvedVid {
+            let desiredKey = "\(vid):\(targetLang)"
+            let coolingDown = failedCooldown[desiredKey].map { Date().timeIntervalSince($0) < 20 } ?? false
+            if (session?.videoId != vid || session?.targetLang != targetLang) && loadingKey != desiredKey && !coolingDown {
+                startLoadSession(videoId: vid, lang: targetLang, key: desiredKey)
+                return
+            }
+        } else if detectedMedia.detected, !detectedMedia.windowTitle.isEmpty {
+            let queryTitle = cleanWindowTitle(detectedMedia.windowTitle)
+            if !queryTitle.isEmpty, failedCooldown[queryTitle].map({ Date().timeIntervalSince($0) < 15 }) != true {
+                if let cachedVid = titleToVideoId[queryTitle] {
+                    let desiredKey = "\(cachedVid):\(targetLang)"
+                    if session?.videoId != cachedVid && loadingKey != desiredKey {
+                        startLoadSession(videoId: cachedVid, lang: targetLang, key: desiredKey)
+                    }
+                } else {
+                    resolveMetadata(title: queryTitle)
+                }
+            }
+            return
+        } else {
+            if session != nil || loadingKey != nil {
+                session = nil
+                loadingKey = nil
+                speech.stop()
+                isSpeaking = false
+            }
+            phase = "Đang chờ bạn mở YouTube trên Safari / Chrome / Cốc Cốc..."
+            return
+        }
+
+        guard let active = session else { return }
+        if active.alreadyTargetLang {
+            phase = "Video đã dùng đúng ngôn ngữ đích (\(targetLang)) — tự bỏ qua."
+            return
+        }
+
+        let posMs = detectedMedia.positionMs > 0 ? detectedMedia.positionMs : fallbackClockMs
+        updateCurrentSubtitle(active: active, posMs: posMs)
+        translateLookaheadIfNeeded(active: active, posMs: posMs)
+
+        if !detectedMedia.isPlaying && detectedMedia.supportsJsControl {
+            if speech.isSpeaking {
+                lastSpokenIdx = active.segments.lastIndex(where: { $0.endMs < posMs })
+                speech.stop()
+                isSpeaking = false
+            }
+            phase = "YouTube đang tạm dừng"
+            return
+        }
+
+        if let started = speech.speakingStartedAt, speech.isSpeaking, Date().timeIntervalSince(started) > 28 {
+            speech.stop()
+            isSpeaking = false
+        }
+
+        if voiceEnabled && !speech.isSpeaking {
+            if !rateLocked {
+                if calibStartedAt == nil { calibStartedAt = Date() }
+                calibratedRate = bridge.calibrateRate(segments: active.segments, anchorMs: posMs, targetLang: targetLang, baseRate: speechRate)
+                if let s = calibStartedAt, Date().timeIntervalSince(s) >= 30 {
+                    rateLocked = true
+                }
+            }
+            if let dir = bridge.nextDirective(
+                segments: active.segments,
+                posMs: posMs,
+                lastSpokenIdx: lastSpokenIdx,
+                fixedRate: calibratedRate,
+                duckVolume: duckVolume
+            ) {
+                if dir.segmentIndex < active.segments.count,
+                   let tr = active.segments[dir.segmentIndex].textTranslated,
+                   !tr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    lastSpokenIdx = active.segments[dir.segmentIndex].id
+                    isSpeaking = true
+                    speech.speak(text: tr, targetLang: targetLang, rate: dir.speechRate, voicePref: voicePref)
+                }
+            }
+        }
+    }
+
+    private func cleanWindowTitle(_ title: String) -> String {
+        if let range = title.range(of: " - youtube", options: [.caseInsensitive, .backwards]) {
+            return String(title[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return title
+    }
+
+    private func resolveMetadata(title: String) {
+        guard loadingKey != "meta:\(title)" else { return }
+        loadingKey = "meta:\(title)"
+        phase = "Đang nhận diện video: \(title)"
+        let b = bridge
+        Task.detached { [weak self] in
+            let found = b.resolveVideoIdByMetadata(title: title, channel: "", durationMs: 0)
+            await MainActor.run {
+                guard let self else { return }
+                if self.loadingKey == "meta:\(title)" { self.loadingKey = nil }
+                if let vid = found {
+                    self.titleToVideoId[title] = vid
+                } else {
+                    self.failedCooldown[title] = Date()
+                }
+            }
+        }
+    }
+
+    private func startLoadSession(videoId: String, lang: String, key: String) {
+        loadingKey = key
+        errorText = nil
+        speech.stop()
+        isSpeaking = false
+        session = nil
+        lastSpokenIdx = nil
+        calibStartedAt = nil
+        rateLocked = false
+        phase = "Đang tải phụ đề (\(videoId))..."
+        primarySubtitleText = phase
+        secondarySubtitleText = ""
+
+        let b = bridge
+        let rate = speechRate
+        Task.detached { [weak self] in
+            do {
+                var loaded = try b.loadVideoSession(videoIdOrUrl: videoId, targetLang: lang, baseRate: rate)
+                if !loaded.alreadyTargetLang && !loaded.segments.isEmpty {
+                    let firstEnd = min(8, loaded.segments.count)
+                    let inputs = loaded.segments[0..<firstEnd].map(\.textSrc)
+                    if let lines = try? b.translateBatch(inputs: inputs, srcLang: loaded.sourceLang, targetLang: lang) {
+                        for (i, line) in lines.enumerated() where i < firstEnd && !line.isEmpty {
+                            loaded.segments[i].textTranslated = line
+                        }
+                    }
+                }
+                let finalSession = loaded
+                await MainActor.run {
+                    guard let self, self.loadingKey == key else { return }
+                    self.loadingKey = nil
+                    self.session = finalSession
+                    self.calibratedRate = b.calibrateRate(segments: finalSession.segments, anchorMs: 0, targetLang: lang, baseRate: rate)
+                    self.phase = "Đang thuyết minh (\(finalSession.segments.count) câu)"
+                    b.analyticsTrack(eventName: "dub_session_start", params: [
+                        "source_lang": finalSession.sourceLang,
+                        "target_lang": lang,
+                        "voice_engine": self.voicePref,
+                        "segment_count": finalSession.segments.count,
+                    ])
+                }
+            } catch {
+                await MainActor.run {
+                    guard let self, self.loadingKey == key else { return }
+                    self.loadingKey = nil
+                    self.failedCooldown[key] = Date()
+                    self.errorText = error.localizedDescription
+                    self.phase = "Không tải được phụ đề: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func translateLookaheadIfNeeded(active: LoadedSession, posMs: UInt64) {
+        guard !translatingWindow else { return }
+        let curIdx = active.segments.firstIndex(where: { $0.endMs >= posMs }) ?? 0
+        let winEnd = min(curIdx + 14, active.segments.count)
+        guard let rel = (curIdx..<winEnd).first(where: { active.segments[$0].textTranslated == nil }) else { return }
+        let uEnd = min(rel + 10, active.segments.count)
+        let inputs = active.segments[rel..<uEnd].map(\.textSrc)
+        let vid = active.videoId
+        let tgt = active.targetLang
+        let src = active.sourceLang
+        translatingWindow = true
+        let b = bridge
+
+        Task.detached { [weak self] in
+            let lines = try? b.translateBatch(inputs: inputs, srcLang: src, targetLang: tgt)
+            await MainActor.run {
+                guard let self else { return }
+                self.translatingWindow = false
+                guard var cur = self.session, cur.videoId == vid, cur.targetLang == tgt, let lines else { return }
+                for (i, line) in lines.enumerated() where rel + i < cur.segments.count && !line.isEmpty {
+                    cur.segments[rel + i].textTranslated = line
+                }
+                self.session = cur
+            }
+        }
+    }
+
+    private func updateCurrentSubtitle(active: LoadedSession, posMs: UInt64) {
+        let seg = active.segments.first(where: { posMs >= $0.startMs && posMs <= $0.endMs + 400 })
+            ?? active.segments.last(where: { posMs > $0.endMs && posMs <= $0.endMs + 2200 })
+        if let seg {
+            primarySubtitleText = seg.textTranslated ?? seg.textSrc
+            secondarySubtitleText = seg.textTranslated != nil ? seg.textSrc : ""
+        }
+    }
+}
+
+@main
+struct AutoDubMacApp: App {
+    @StateObject private var vm = AutoDubViewModel()
+
+    var body: some Scene {
+        Window("Auto Dub Translate", id: "main") {
+            MacControlView(vm: vm)
+                .frame(width: 480, height: 540)
+        }
+        .windowResizability(.contentSize)
+
+        MenuBarExtra("Auto Dub", systemImage: vm.autoDetectEnabled ? "captions.bubble.fill" : "captions.bubble") {
+            Button(vm.autoDetectEnabled ? "Tạm tắt Auto Dub" : "Bật Auto Dub") {
+                vm.autoDetectEnabled.toggle()
+            }
+            Button(vm.showOverlay ? "Ẩn phụ đề nổi" : "Hiện phụ đề nổi") {
+                vm.showOverlay.toggle()
+            }
+            Divider()
+            Button("Mở bảng điều khiển") {
+                NSApp.activate(ignoringOtherApps: true)
+                if let win = NSApp.windows.first(where: { $0.title == "Auto Dub Translate" }) {
+                    win.makeKeyAndOrderFront(nil)
+                }
+            }
+            Divider()
+            Button("Thoát Auto Dub") {
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
+}
+
+struct MacControlView: View {
+    @ObservedObject var vm: AutoDubViewModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Auto Dub Translate")
+                            .font(.title2.bold())
+                        Text(vm.phase)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Toggle("Auto Dub", isOn: $vm.autoDetectEnabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+                .padding()
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+
+                if !vm.accessibilityGranted {
+                    HStack {
+                        Text("Cấp quyền Accessibility để nhận diện Firefox / trình duyệt khác.")
+                            .font(.caption)
+                        Spacer()
+                        Button("Cấp quyền") { vm.requestAccessibility() }
+                    }
+                    .padding(10)
+                    .background(Color.orange.opacity(0.14))
+                    .cornerRadius(10)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker("Ngôn ngữ dịch", selection: $vm.targetLang) {
+                        ForEach(vm.languages) { lang in
+                            Text(lang.label).tag(lang.code)
+                        }
+                    }
+
+                    Picker("Giọng đọc", selection: $vm.voicePref) {
+                        Text("Tự động (macOS Siri / Google)").tag("auto")
+                        Text("macOS Nữ").tag("female")
+                        Text("macOS Nam").tag("male")
+                        Text("Google Online").tag("google_tts")
+                    }
+
+                    HStack {
+                        Toggle("Phụ đề nổi", isOn: $vm.showOverlay)
+                        Spacer()
+                        Toggle("Đọc thuyết minh", isOn: $vm.voiceEnabled)
+                        Button("Dừng câu") { vm.stopSpeechNow() }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(String(format: "Tốc độ gốc: %.2fx (Thích ứng: %.2fx)", vm.speechRate, vm.calibratedRate))
+                            .font(.caption)
+                        Slider(value: $vm.speechRate, in: 0.75...1.60, step: 0.05)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Độ mờ nền phụ đề: \(Int(vm.overlayOpacity * 100))%")
+                            .font(.caption)
+                        Slider(value: $vm.overlayOpacity, in: 0.15...1.0, step: 0.05)
+                    }
+                }
+                .padding()
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Ủng hộ & Hỗ trợ (admin@d3s.one)")
+                        .font(.headline)
+                    HStack {
+                        Button("Coffee $2") {
+                            vm.openSupportURL("https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&amount=2&currency_code=USD")
+                        }
+                        Button("Coffee $5") {
+                            vm.openSupportURL("https://www.paypal.com/cgi-bin/webscr?cmd=_xclick&business=admin%40d3s.one&item_name=Support+Auto+Dub+Translate&amount=5&currency_code=USD")
+                        }
+                        Button("GitHub Thảo luận") {
+                            vm.openSupportURL("https://github.com/vozinpro/autodub/discussions")
+                        }
+                        Button("Copy log") { vm.copyDiagnostics() }
+                    }
+                }
+                .padding()
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(12)
+            }
+            .padding()
+        }
+    }
+}

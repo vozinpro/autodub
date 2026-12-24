@@ -1,0 +1,54 @@
+name: AutoDubIOS
+options:
+  bundleIdPrefix: one.d3s
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  AutoDubIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: ../../crates/autodub-ffi/swift/AutoDubCoreBridge.swift
+      - path: ../../crates/autodub-ffi/swift/SharedSpeechEngine.swift
+    info:
+      path: Info.plist
+    entitlements:
+      path: AutoDubIOS.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.one.d3s.autodub
+    settings:
+      base:
+        PRODUCT_NAME: AutoDubTranslate
+        PRODUCT_BUNDLE_IDENTIFIER: one.d3s.autodub.ios
+        SWIFT_VERSION: "5.9"
+        CODE_SIGN_STYLE: Automatic
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "SystemConfiguration"
+    dependencies:
+      - xcframework: ../../dist/apple-ffi/AutodubFFI-iOS.xcframework
+      - target: AutoDubShareExtension
+      - sdk: AVFoundation.framework
+      - sdk: WebKit.framework
+  AutoDubShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    info:
+      path: ShareExtension/Info.plist
+    entitlements:
+      path: ShareExtension/ShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.one.d3s.autodub
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: one.d3s.autodub.ios.share
+        SWIFT_VERSION: "5.9"
+        CODE_SIGN_STYLE: Automatic

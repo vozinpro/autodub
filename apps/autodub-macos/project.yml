@@ -1,0 +1,33 @@
+name: AutoDubMac
+options:
+  bundleIdPrefix: one.d3s
+  deploymentTarget:
+    macOS: "13.0"
+targets:
+  AutoDubMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources
+      - path: ../../crates/autodub-ffi/swift/AutoDubCoreBridge.swift
+      - path: ../../crates/autodub-ffi/swift/SharedSpeechEngine.swift
+    info:
+      path: Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: AutoDubTranslate
+        PRODUCT_BUNDLE_IDENTIFIER: one.d3s.autodub.macos
+        SWIFT_VERSION: "5.9"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_APP_SANDBOX: NO
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "SystemConfiguration"
+    dependencies:
+      - xcframework: ../../dist/apple-ffi/AutodubFFI-macOS.xcframework
+      - sdk: AVFoundation.framework
+      - sdk: AppKit.framework
+      - sdk: ApplicationServices.framework

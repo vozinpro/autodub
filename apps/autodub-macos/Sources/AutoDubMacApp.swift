@@ -41,9 +41,14 @@ final class AutoDubViewModel: ObservableObject {
     private var calibStartedAt: Date?
     private var translatingWindow = false
     private var lastPosMs: UInt64 = 0
-    private var fallbackClockMs: UInt64 = 0
+    private var fallbackClockExactMs: Double = 0
     private var lastTickDate = Date()
     private var wasAdPlaying = false
+    private var appNapActivity: NSObjectProtocol?
+
+    private var fallbackClockMs: UInt64 {
+        UInt64(max(0, fallbackClockExactMs.rounded()))
+    }
 
     var overlayVisibleNow: Bool {
         guard autoDetectEnabled, showOverlay else { return false }
@@ -98,6 +103,10 @@ final class AutoDubViewModel: ObservableObject {
         speech.onSpeechFinished = { [weak self] in
             self?.isSpeaking = false
         }
+        appNapActivity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .latencyCritical],
+            reason: "Real-time YouTube subtitle and dubbing synchronization"
+        )
         startMonitorLoop()
     }
 
@@ -144,7 +153,7 @@ final class AutoDubViewModel: ObservableObject {
     }
 
     private func startMonitorLoop() {
-        timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.tick()
             }
@@ -175,7 +184,7 @@ final class AutoDubViewModel: ObservableObject {
             MacBrowserMonitor.detectActiveYouTube(preferredBundleId: prefBundle, duckVolume: duckVal, shouldDuck: shouldDuck)
         }.value
 
-        let elapsedMs = UInt64(max(0, Date().timeIntervalSince(lastTickDate) * 1000))
+        let elapsedMs = max(0, Date().timeIntervalSince(lastTickDate) * 1000.0)
         lastTickDate = Date()
         browser = detectedMedia
 
@@ -203,7 +212,7 @@ final class AutoDubViewModel: ObservableObject {
                 wasAdPlaying = false
                 lastSpokenIdx = nil
                 lastPosMs = 0
-                fallbackClockMs = 0
+                fallbackClockExactMs = 0
                 calibStartedAt = nil
                 rateLocked = false
                 speech.stop()
@@ -220,9 +229,9 @@ final class AutoDubViewModel: ObservableObject {
                     isSpeaking = false
                 }
                 lastPosMs = detectedMedia.positionMs
-                fallbackClockMs = detectedMedia.positionMs
+                fallbackClockExactMs = Double(detectedMedia.positionMs)
             } else if detectedMedia.isPlaying {
-                fallbackClockMs &+= elapsedMs
+                fallbackClockExactMs += elapsedMs
             }
         }
 
@@ -328,16 +337,21 @@ final class AutoDubViewModel: ObservableObject {
                    !detectedMedia.isAdPlaying,
                    detectedMedia.isPlaying
                 {
-                    lastSpokenIdx = active.segments[dir.segmentIndex].id
+                    let seg = active.segments[dir.segmentIndex]
+                    let lagMs = posMs > seg.startMs ? (posMs - seg.startMs) : 0
+                    let catchUpBoost: Float = lagMs > 1500 ? 0.25 : (lagMs > 700 ? 0.15 : 0.0)
+                    let effectiveRate = min(1.65, dir.speechRate + catchUpBoost)
+                    lastSpokenIdx = seg.id
                     isSpeaking = true
                     speech.speak(
                         text: tr,
                         targetLang: targetLang,
-                        rate: dir.speechRate,
+                        rate: effectiveRate,
                         voicePref: voicePref,
                         videoId: active.videoId,
-                        segmentId: active.segments[dir.segmentIndex].id
+                        segmentId: seg.id
                     )
+                    prefetchUpcomingSpeech(active: active, fromIdx: dir.segmentIndex + 1)
                 }
             }
         }
@@ -349,7 +363,7 @@ final class AutoDubViewModel: ObservableObject {
         calibStartedAt = nil
         rateLocked = false
         lastPosMs = 0
-        fallbackClockMs = 0
+        fallbackClockExactMs = 0
         speech.stop()
         isSpeaking = false
     }
@@ -433,7 +447,7 @@ final class AutoDubViewModel: ObservableObject {
         rateLocked = false
         let seedMs = Self.extractInitialSeekMs(from: browser.url)
         lastPosMs = 0
-        fallbackClockMs = seedMs
+        fallbackClockExactMs = Double(seedMs)
         phase = "Đang tải phụ đề (\(videoId))..."
         primarySubtitleText = phase
         secondarySubtitleText = ""
@@ -446,7 +460,7 @@ final class AutoDubViewModel: ObservableObject {
                 do {
                     var loaded = try b.loadVideoSession(videoIdOrUrl: videoId, targetLang: lang, baseRate: rate)
                     if !loaded.alreadyTargetLang && !loaded.segments.isEmpty {
-                        let firstEnd = min(8, loaded.segments.count)
+                        let firstEnd = min(14, loaded.segments.count)
                         let inputs = loaded.segments[0..<firstEnd].map(\.textSrc)
                         if let lines = try? b.translateBatch(inputs: inputs, srcLang: loaded.sourceLang, targetLang: lang) {
                             for (i, line) in lines.enumerated() where i < firstEnd && !line.isEmpty {
@@ -465,8 +479,9 @@ final class AutoDubViewModel: ObservableObject {
             switch result {
             case .success(let finalSession):
                 self.session = finalSession
-                self.calibratedRate = b.calibrateRate(segments: finalSession.segments, anchorMs: 0, targetLang: lang, baseRate: rate)
+                self.calibratedRate = b.calibrateRate(segments: finalSession.segments, anchorMs: self.fallbackClockMs, targetLang: lang, baseRate: rate)
                 self.phase = "Đang thuyết minh (\(finalSession.segments.count) câu)"
+                self.prefetchUpcomingSpeech(active: finalSession, fromIdx: 0)
                 b.analyticsTrack(eventName: "dub_session_start", params: [
                     "source_lang": finalSession.sourceLang,
                     "target_lang": lang,
@@ -505,11 +520,24 @@ final class AutoDubViewModel: ObservableObject {
                 cur.segments[rel + i].textTranslated = line
             }
             self.session = cur
+            self.prefetchUpcomingSpeech(active: cur, fromIdx: rel)
+        }
+    }
+
+    private func prefetchUpcomingSpeech(active: LoadedSession, fromIdx: Int) {
+        guard voiceEnabled, !active.alreadyTargetLang else { return }
+        if voicePref == "google_tts" || voicePref == "auto" {
+            let endIdx = min(fromIdx + 5, active.segments.count)
+            guard fromIdx < endIdx else { return }
+            let texts = active.segments[fromIdx..<endIdx].compactMap(\.textTranslated)
+            if !texts.isEmpty {
+                speech.prefetchGoogleTTS(texts: texts, targetLang: active.targetLang)
+            }
         }
     }
 
     private func updateCurrentSubtitle(active: LoadedSession, posMs: UInt64) {
-        let seg = active.segments.first(where: { posMs >= $0.startMs && posMs <= $0.endMs + 400 })
+        let seg = active.segments.first(where: { posMs + 300 >= $0.startMs && posMs <= $0.endMs + 400 })
             ?? active.segments.last(where: { posMs > $0.endMs && posMs <= $0.endMs + 2200 })
         if let seg {
             primarySubtitleText = seg.textTranslated ?? seg.textSrc

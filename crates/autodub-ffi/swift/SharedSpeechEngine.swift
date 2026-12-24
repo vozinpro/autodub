@@ -10,6 +10,12 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var speakingVideoId: String?
     private(set) var speakingSegmentId: Int?
     private var speakGen: UInt64 = 0
+    private var googleAudioCache: [String: Data] = [:]
+    private var googleCacheOrder: [String] = []
+    private var googleInflight: Set<String> = []
+    private var pendingChunks: [String] = []
+    private var activeGoogleLang: String = "en"
+    private var activeGoogleRate: Float = 1.0
     var onSpeechFinished: (() -> Void)?
 
     override init() {
@@ -74,6 +80,7 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         }
         audioPlayer?.stop()
         audioPlayer = nil
+        pendingChunks.removeAll()
         isSpeaking = false
         speakingStartedAt = nil
         speakingVideoId = nil
@@ -118,37 +125,123 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func speakViaGoogleOnline(text: String, targetLang: String, rate: Float, gen: UInt64) {
+    func prefetchGoogleTTS(texts: [String], targetLang: String) {
         let tl = bcp47(for: targetLang)
-        let q = String(text.prefix(190)).addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        guard let url = URL(string: "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=\(tl)&q=\(q)") else {
-            finishSpeech(expectedGen: gen)
+        for text in texts {
+            for chunk in splitSpeechChunks(text, maxLen: 180) {
+                let key = "\(tl)|\(chunk)"
+                if googleAudioCache[key] != nil || googleInflight.contains(key) { continue }
+                fetchGoogleAudio(chunk: chunk, tl: tl, key: key) { _ in }
+            }
+        }
+    }
+
+    private func splitSpeechChunks(_ text: String, maxLen: Int) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        if trimmed.count <= maxLen { return [trimmed] }
+
+        var chunks: [String] = []
+        var rem = trimmed
+        while rem.count > maxLen {
+            let limitIdx = rem.index(rem.startIndex, offsetBy: maxLen)
+            let prefix = rem[..<limitIdx]
+            let splitAt = prefix.lastIndex(where: { $0 == "." || $0 == "!" || $0 == "?" || $0 == "," || $0 == ";" || $0 == " " })
+                ?? limitIdx
+            let part = String(rem[..<splitAt]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !part.isEmpty {
+                chunks.append(part)
+            }
+            let nextStart = splitAt < rem.endIndex && rem[splitAt].isWhitespace ? rem.index(after: splitAt) : splitAt
+            rem = String(rem[nextStart...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if chunks.count >= 4 { break }
+        }
+        if !rem.isEmpty {
+            chunks.append(String(rem.prefix(maxLen)))
+        }
+        return chunks
+    }
+
+    private func fetchGoogleAudio(chunk: String, tl: String, key: String, completion: @escaping (Data?) -> Void) {
+        if let cached = googleAudioCache[key] {
+            completion(cached)
             return
         }
+        guard let q = chunk.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=\(tl)&q=\(q)")
+        else {
+            completion(nil)
+            return
+        }
+        googleInflight.insert(key)
         var req = URLRequest(url: url)
+        req.timeoutInterval = 4.0
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
             Task { @MainActor [weak self] in
-                guard let self, self.speakGen == gen, let data, data.count > 256 else {
-                    self?.finishSpeech(expectedGen: gen)
+                guard let self else { return }
+                self.googleInflight.remove(key)
+                guard let data, data.count > 256 else {
+                    completion(nil)
                     return
                 }
-                do {
-                    let player = try AVAudioPlayer(data: data)
-                    player.enableRate = true
-                    player.rate = max(0.8, min(1.8, rate))
-                    player.delegate = self
-                    self.audioPlayer = player
-                    player.play()
-                } catch {
-                    self.finishSpeech(expectedGen: gen)
+                self.googleAudioCache[key] = data
+                self.googleCacheOrder.append(key)
+                while self.googleCacheOrder.count > 48 {
+                    let evicted = self.googleCacheOrder.removeFirst()
+                    self.googleAudioCache.removeValue(forKey: evicted)
                 }
+                completion(data)
             }
         }.resume()
     }
 
+    private func speakViaGoogleOnline(text: String, targetLang: String, rate: Float, gen: UInt64) {
+        let chunks = splitSpeechChunks(text, maxLen: 180)
+        guard let first = chunks.first else {
+            finishSpeech(expectedGen: gen)
+            return
+        }
+        activeGoogleLang = bcp47(for: targetLang)
+        activeGoogleRate = rate
+        pendingChunks = Array(chunks.dropFirst())
+        playGoogleChunk(first, tl: activeGoogleLang, rate: rate, gen: gen)
+    }
+
+    private func playGoogleChunk(_ chunk: String, tl: String, rate: Float, gen: UInt64) {
+        let key = "\(tl)|\(chunk)"
+        fetchGoogleAudio(chunk: chunk, tl: tl, key: key) { [weak self] data in
+            guard let self, self.speakGen == gen else { return }
+            guard let data else {
+                self.advanceOrFinishGoogle(gen: gen)
+                return
+            }
+            do {
+                let player = try AVAudioPlayer(data: data)
+                player.enableRate = true
+                player.rate = max(0.8, min(1.85, rate))
+                player.delegate = self
+                self.audioPlayer = player
+                player.play()
+            } catch {
+                self.advanceOrFinishGoogle(gen: gen)
+            }
+        }
+    }
+
+    private func advanceOrFinishGoogle(gen: UInt64) {
+        guard speakGen == gen else { return }
+        if !pendingChunks.isEmpty {
+            let next = pendingChunks.removeFirst()
+            playGoogleChunk(next, tl: activeGoogleLang, rate: activeGoogleRate, gen: gen)
+            return
+        }
+        finishSpeech(expectedGen: gen)
+    }
+
     private func finishSpeech(expectedGen: UInt64? = nil) {
         if let expectedGen, speakGen != expectedGen { return }
+        pendingChunks.removeAll()
         isSpeaking = false
         speakingStartedAt = nil
         speakingVideoId = nil
@@ -167,6 +260,8 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         Task { @MainActor [weak self] in
             self?.isSpeaking = false
             self?.speakingStartedAt = nil
+            self?.speakingVideoId = nil
+            self?.speakingSegmentId = nil
             self?.configureAudioSession(duck: false)
         }
     }
@@ -175,7 +270,8 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
 extension NativeSpeechEngine: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            self?.finishSpeech()
+            guard let self else { return }
+            self.advanceOrFinishGoogle(gen: self.speakGen)
         }
     }
 }

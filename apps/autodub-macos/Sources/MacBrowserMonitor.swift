@@ -28,6 +28,7 @@ private struct NowPlayingSnapshot {
     var elapsedMs: UInt64 = 0
     var durationMs: UInt64 = 0
     var isPlaying: Bool = false
+    var hasPlayingState: Bool = false
     var hasData: Bool = false
 }
 
@@ -48,6 +49,7 @@ enum MacBrowserMonitor {
         private let handle: UnsafeMutableRawPointer?
         private let getInfoSym: UnsafeMutableRawPointer?
         private let getPlayingSym: UnsafeMutableRawPointer?
+        private var infoBlocked = false
 
         private init() {
             handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW)
@@ -63,12 +65,13 @@ enum MacBrowserMonitor {
                 let sema = DispatchSemaphore(value: 0)
                 fn(DispatchQueue.global(qos: .userInitiated)) { playing in
                     snap.isPlaying = playing
+                    snap.hasPlayingState = true
                     sema.signal()
                 }
                 _ = sema.wait(timeout: .now() + 0.35)
             }
 
-            if let sym = getInfoSym {
+            if !infoBlocked, let sym = getInfoSym {
                 typealias Fn = @convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void
                 let fn = unsafeBitCast(sym, to: Fn.self)
                 let sema = DispatchSemaphore(value: 0)
@@ -95,6 +98,10 @@ enum MacBrowserMonitor {
                     sema.signal()
                 }
                 _ = sema.wait(timeout: .now() + 0.35)
+                // Avoid spamming mediaremoted every 350ms on macOS 15.4+ when NowPlayingInfo is blocked for app bundles.
+                if !snap.hasData && snap.hasPlayingState {
+                    infoBlocked = true
+                }
             }
             return snap
         }
@@ -164,13 +171,20 @@ enum MacBrowserMonitor {
             }
         }
 
-        // 3. Universal Accessibility + CGWindow fallback for Firefox / Zen / Floorp / other browsers
+        // 3. Universal Accessibility + CGWindow fallback ONLY for non-Safari/non-Chromium browsers (e.g. Firefox / Zen)
         let axTrusted = isAccessibilityTrusted(prompt: false)
-        for app in sortedApps {
-            guard let bid = app.bundleIdentifier, !isExcludedApp(bid) else { continue }
-            if axTrusted, let (title, winRectNS, playerRectNS) = readYouTubeWindowAX(pid: app.processIdentifier) {
+        let nonScriptableApps = sortedApps.filter { app in
+            guard let bid = app.bundleIdentifier?.lowercased() else { return false }
+            if isExcludedApp(bid) { return false }
+            if bid == "com.apple.safari" || bid == "com.apple.safaritechnologypreview" || bid == "com.kagi.kagimacos" { return false }
+            if chromiumKeywords.contains(where: { bid.contains($0) }) { return false }
+            return true
+        }
+        for app in nonScriptableApps {
+            guard let bid = app.bundleIdentifier else { continue }
+            if axTrusted, let (title, winRectNS, playerRectNS, axAd) = readYouTubeWindowAX(pid: app.processIdentifier) {
                 let rect = playerRectNS ?? winRectNS.map { estimateYouTubePlayerRect(fromWinBoundsNS: $0, isWatchPage: true) }
-                let isAd = detectAdFromNowPlaying(tabTitle: title, nowPlaying: nowPlaying)
+                let isAd = axAd || detectAdFromNowPlaying(tabTitle: title, nowPlaying: nowPlaying)
                 return MacBrowserMedia(
                     detected: true,
                     browserName: app.localizedName ?? bid,
@@ -178,7 +192,7 @@ enum MacBrowserMonitor {
                     windowTitle: title,
                     url: nil,
                     videoId: nil,
-                    isPlaying: nowPlaying.hasData ? nowPlaying.isPlaying : true,
+                    isPlaying: (nowPlaying.hasData || nowPlaying.hasPlayingState) ? nowPlaying.isPlaying : true,
                     isAdPlaying: isAd,
                     positionMs: isAd ? 0 : nowPlaying.elapsedMs,
                     durationMs: nowPlaying.durationMs,
@@ -192,7 +206,7 @@ enum MacBrowserMonitor {
             }
         }
 
-        if let cgHit = readYouTubeFromCGWindows(runningApps: sortedApps, nowPlaying: nowPlaying) {
+        if let cgHit = readYouTubeFromCGWindows(runningApps: nonScriptableApps, nowPlaying: nowPlaying) {
             return cgHit
         }
 
@@ -429,21 +443,26 @@ enum MacBrowserMonitor {
             isFullscreen = jsParts[8] == "1"
         } else if jsField == "JSBLOCKED" {
             jsBlocked = true
-            // Fall back cleanly to macOS MediaRemote NowPlaying + estimated YouTube player rect!
             isAd = detectAdFromNowPlaying(tabTitle: title, nowPlaying: nowPlaying)
             if nowPlaying.hasData {
                 hasClock = true
                 playing = nowPlaying.isPlaying
                 posMs = isAd ? 0 : nowPlaying.elapsedMs
                 durMs = nowPlaying.durationMs
+            } else if nowPlaying.hasPlayingState {
+                playing = nowPlaying.isPlaying
             } else {
                 playing = true
             }
             if isAccessibilityTrusted(prompt: false),
-               let (_, _, axPlayerRect) = readYouTubeWindowAX(pid: pid),
-               let pr = axPlayerRect
+               let (_, _, axPlayerRect, axAd) = readYouTubeWindowAX(pid: pid)
             {
-                videoRectNS = pr
+                if let pr = axPlayerRect {
+                    videoRectNS = pr
+                }
+                if axAd {
+                    isAd = true
+                }
             }
         }
 
@@ -519,28 +538,71 @@ enum MacBrowserMonitor {
         return convertTopDownToAppKitRect(x: pt.x, yTop: pt.y, width: sz.width, height: sz.height)
     }
 
-    private static func findMoviePlayerAX(root: AXUIElement, depth: Int = 0) -> NSRect? {
-        if depth > 12 { return nil }
+    private static func findMoviePlayerAX(root: AXUIElement, depth: Int = 0) -> (NSRect?, Bool) {
+        if depth > 12 { return (nil, false) }
         var domIdRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(root, "AXDOMIdentifier" as CFString, &domIdRef) == .success,
            let domId = domIdRef as? String,
            domId == "movie_player"
         {
-            return axRect(root)
+            var adShown = false
+            var clsRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, "AXDOMClassList" as CFString, &clsRef) == .success,
+               let classes = clsRef as? [String]
+            {
+                adShown = classes.contains("ad-showing") || classes.contains("ad-interrupting")
+            }
+            if !adShown {
+                adShown = hasAdMarkerAX(root: root, depth: 0)
+            }
+            return (axRect(root), adShown)
         }
         var childrenRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let children = childrenRef as? [AXUIElement]
-        else { return nil }
+        else { return (nil, false) }
         for child in children.prefix(24) {
-            if let hit = findMoviePlayerAX(root: child, depth: depth + 1) {
-                return hit
+            let (rect, ad) = findMoviePlayerAX(root: child, depth: depth + 1)
+            if rect != nil || ad {
+                return (rect, ad)
             }
         }
-        return nil
+        return (nil, false)
     }
 
-    private static func readYouTubeWindowAX(pid: pid_t) -> (String, NSRect?, NSRect?)? {
+    private static func hasAdMarkerAX(root: AXUIElement, depth: Int) -> Bool {
+        if depth > 7 { return false }
+        var clsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, "AXDOMClassList" as CFString, &clsRef) == .success,
+           let classes = clsRef as? [String],
+           classes.contains(where: { $0.hasPrefix("ytp-ad-") })
+        {
+            return true
+        }
+        for attr in [kAXTitleAttribute, kAXDescriptionAttribute] {
+            var valRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, attr as CFString, &valRef) == .success,
+               let text = (valRef as? String)?.lowercased(),
+               !text.isEmpty
+            {
+                if text.contains("skip ad") || text.contains("bỏ qua quảng cáo") || text == "skip" || text == "bỏ qua" || text.contains("quảng cáo ·") {
+                    return true
+                }
+            }
+        }
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement]
+        else { return false }
+        for child in children.prefix(20) {
+            if hasAdMarkerAX(root: child, depth: depth + 1) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func readYouTubeWindowAX(pid: pid_t) -> (String, NSRect?, NSRect?, Bool)? {
         let appElem = AXUIElementCreateApplication(pid)
         var windowsRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &windowsRef) == .success,
@@ -554,8 +616,8 @@ enum MacBrowserMonitor {
                title.localizedCaseInsensitiveContains("youtube")
             {
                 let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
-                let playerRect = findMoviePlayerAX(root: win)
-                return (title, winRect, playerRect)
+                let (playerRect, adShown) = findMoviePlayerAX(root: win)
+                return (title, winRect, playerRect, adShown)
             }
         }
         return nil

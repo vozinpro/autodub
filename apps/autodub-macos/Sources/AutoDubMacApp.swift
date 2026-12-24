@@ -54,6 +54,9 @@ final class AutoDubViewModel: ObservableObject {
         let pace = String(format: "%.2fx", calibratedRate)
         if browser.isAdPlaying { return "Auto Dub · \(lang) · Quảng cáo YouTube" }
         if loadingKey != nil { return "Auto Dub · \(lang) · Đang tải phụ đề..." }
+        if browser.safariJsBlocked && !accessibilityGranted {
+            return "Auto Dub · \(lang) · Bật JS Safari để bắt quảng cáo"
+        }
         if !rateLocked && session != nil { return "Auto Dub · \(lang) · Đang căn tốc độ (\(pace))" }
         return "Auto Dub · \(lang) · \(speech.availableVoicesSummary(for: targetLang)) · \(pace)"
     }
@@ -94,6 +97,12 @@ final class AutoDubViewModel: ObservableObject {
 
     func requestAccessibility() {
         accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: true)
+    }
+
+    func openSpokenContentSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func stopSpeechNow() {
@@ -204,13 +213,38 @@ final class AutoDubViewModel: ObservableObject {
 
         let resolvedVid = detectedMedia.videoId ?? titleToVideoId[detectedMedia.windowTitle]
         if let vid = resolvedVid {
+            if session?.videoId != vid || session?.targetLang != targetLang {
+                if session != nil {
+                    session = nil
+                    lastSpokenIdx = nil
+                    calibStartedAt = nil
+                    rateLocked = false
+                    lastPosMs = 0
+                    fallbackClockMs = 0
+                    speech.stop()
+                    isSpeaking = false
+                }
+            }
             let desiredKey = "\(vid):\(targetLang)"
             let coolingDown = failedCooldown[desiredKey].map { Date().timeIntervalSince($0) < 20 } ?? false
             if (session?.videoId != vid || session?.targetLang != targetLang) && loadingKey != desiredKey && !coolingDown {
                 startLoadSession(videoId: vid, lang: targetLang, key: desiredKey)
                 return
             }
+            if session?.videoId != vid {
+                return
+            }
         } else if detectedMedia.detected, !detectedMedia.windowTitle.isEmpty {
+            if session != nil {
+                session = nil
+                lastSpokenIdx = nil
+                calibStartedAt = nil
+                rateLocked = false
+                lastPosMs = 0
+                fallbackClockMs = 0
+                speech.stop()
+                isSpeaking = false
+            }
             let queryTitle = cleanWindowTitle(detectedMedia.windowTitle)
             if !queryTitle.isEmpty, failedCooldown[queryTitle].map({ Date().timeIntervalSince($0) < 15 }) != true {
                 if let cachedVid = titleToVideoId[queryTitle] {
@@ -227,6 +261,11 @@ final class AutoDubViewModel: ObservableObject {
             if session != nil || loadingKey != nil {
                 session = nil
                 loadingKey = nil
+                lastSpokenIdx = nil
+                calibStartedAt = nil
+                rateLocked = false
+                lastPosMs = 0
+                fallbackClockMs = 0
                 speech.stop()
                 isSpeaking = false
             }
@@ -252,7 +291,7 @@ final class AutoDubViewModel: ObservableObject {
         updateCurrentSubtitle(active: active, posMs: posMs)
         translateLookaheadIfNeeded(active: active, posMs: posMs)
 
-        if !detectedMedia.isPlaying && detectedMedia.hasPositionClock {
+        if !detectedMedia.isPlaying {
             if speech.isSpeaking {
                 lastSpokenIdx = active.segments.lastIndex(where: { $0.endMs < posMs })
                 speech.stop()
@@ -470,18 +509,21 @@ struct MacControlView: View {
                 .cornerRadius(12)
 
                 if vm.browser.safariJsBlocked {
-                    HStack {
-                        Text("Safari đang tắt 'Allow JavaScript from Apple Events' (vào Safari -> Settings -> Advanced -> Show features for web developers -> Developer để bật đồng bộ tua chính xác).")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Safari đang chặn 'Allow JavaScript from Apple Events' — nên chưa bắt được quảng cáo YouTube, chưa đọc giờ tua chính xác và chưa tự giảm âm video.")
+                            .font(.caption.bold())
+                        Text("Cách bật 1 lần: Mở Safari → Settings (⌘,) → Advanced → tích 'Show features for web developers' → sang tab Developer → tích 'Allow JavaScript from Apple Events'.")
                             .font(.caption2)
+                            .foregroundColor(.secondary)
                     }
                     .padding(10)
-                    .background(Color.blue.opacity(0.14))
+                    .background(Color.orange.opacity(0.16))
                     .cornerRadius(10)
                 }
 
                 if !vm.accessibilityGranted {
                     HStack {
-                        Text("Cấp quyền Accessibility để nhận diện Firefox / trình duyệt khác.")
+                        Text("Cấp quyền Accessibility để đọc vị trí khung video & nhận diện quảng cáo qua UI.")
                             .font(.caption)
                         Spacer()
                         Button("Cấp quyền") { vm.requestAccessibility() }
@@ -490,6 +532,16 @@ struct MacControlView: View {
                     .background(Color.orange.opacity(0.14))
                     .cornerRadius(10)
                 }
+
+                HStack {
+                    Text("Giọng hiện tại: \(vm.speech.availableVoicesSummary(for: vm.targetLang))")
+                        .font(.caption)
+                    Spacer()
+                    Button("Tải giọng Siri nâng cao") { vm.openSpokenContentSettings() }
+                }
+                .padding(10)
+                .background(Color.blue.opacity(0.10))
+                .cornerRadius(10)
 
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("Ngôn ngữ dịch", selection: $vm.targetLang) {

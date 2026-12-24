@@ -375,10 +375,10 @@ struct IOSContentView: View {
                             }
                         }
                         Picker("Giọng đọc", selection: $vm.voicePref) {
-                            Text("Tự động (iOS Siri / Google)").tag("auto")
+                            Text("Tự động (Google Online → Siri)").tag("auto")
+                            Text("Google Online").tag("google_tts")
                             Text("Nữ").tag("female")
                             Text("Nam").tag("male")
-                            Text("Google Online").tag("google_tts")
                         }
                         Toggle("Bật thuyết minh", isOn: $vm.voiceEnabled)
                         VStack(alignment: .leading) {

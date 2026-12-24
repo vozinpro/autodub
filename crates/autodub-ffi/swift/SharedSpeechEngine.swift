@@ -15,7 +15,12 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
     private var googleInflight: Set<String> = []
     private var pendingChunks: [String] = []
     private var activeGoogleLang: String = "en"
+    private var activeGoogleTargetCode: String = "en"
     private var activeGoogleRate: Float = 1.0
+    private var activeGoogleFullText: String = ""
+    private var activeGoogleVoicePref: String = "auto"
+    private var googleConsecutiveFails: Int = 0
+    private var googleBlockedUntil: Date?
     var onSpeechFinished: (() -> Void)?
 
     override init() {
@@ -33,7 +38,17 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         #endif
     }
 
-    func availableVoicesSummary(for targetLang: String) -> String {
+    func availableVoicesSummary(for targetLang: String, voicePref: String = "auto") -> String {
+        if voicePref == "female" || voicePref == "male" {
+            return systemVoiceLabel(for: targetLang)
+        }
+        if let blocked = googleBlockedUntil, Date() < blocked {
+            return "Google bị chặn → \(systemVoiceLabel(for: targetLang))"
+        }
+        return "Google Online"
+    }
+
+    private func systemVoiceLabel(for targetLang: String) -> String {
         let prefix = targetLang.split(separator: "-").first.map(String.init)?.lowercased() ?? "en"
         let matches = AVSpeechSynthesisVoice.speechVoices().filter {
             $0.language.lowercased().hasPrefix(prefix)
@@ -44,7 +59,7 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         if let first = matches.first {
             return "Apple TTS · \(first.name)"
         }
-        return "Google Online TTS"
+        return "Apple TTS"
     }
 
     func speak(text: String, targetLang: String, rate: Float, voicePref: String, videoId: String? = nil, segmentId: Int? = nil) {
@@ -60,17 +75,36 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         speakingSegmentId = segmentId
         configureAudioSession(duck: true)
 
-        if voicePref != "google_tts", let voice = pickSystemVoice(for: targetLang, voicePref: voicePref) {
-            let utterance = AVSpeechUtterance(string: trimmed)
-            utterance.voice = voice
-            let mapped = AVSpeechUtteranceDefaultSpeechRate * powf(max(0.75, min(1.8, rate)), 0.72)
-            utterance.rate = min(max(mapped, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
-            utterance.volume = 1.0
-            synth.speak(utterance)
+        if voicePref == "female" || voicePref == "male" {
+            if !speakViaSystemVoice(text: trimmed, targetLang: targetLang, rate: rate, voicePref: voicePref, gen: myGen) {
+                speakViaGoogleOnline(text: trimmed, targetLang: targetLang, rate: rate, voicePref: voicePref, gen: myGen)
+            }
             return
         }
 
-        speakViaGoogleOnline(text: trimmed, targetLang: targetLang, rate: rate, gen: myGen)
+        // Default ("auto" & "google_tts"): use Google Online TTS first, fallback to Apple Siri if blocked or failing.
+        if let blocked = googleBlockedUntil, Date() < blocked {
+            if !speakViaSystemVoice(text: trimmed, targetLang: targetLang, rate: rate, voicePref: voicePref, gen: myGen) {
+                finishSpeech(expectedGen: myGen)
+            }
+            return
+        }
+
+        speakViaGoogleOnline(text: trimmed, targetLang: targetLang, rate: rate, voicePref: voicePref, gen: myGen)
+    }
+
+    @discardableResult
+    private func speakViaSystemVoice(text: String, targetLang: String, rate: Float, voicePref: String, gen: UInt64) -> Bool {
+        guard speakGen == gen, let voice = pickSystemVoice(for: targetLang, voicePref: voicePref) else {
+            return false
+        }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = voice
+        let mapped = AVSpeechUtteranceDefaultSpeechRate * powf(max(0.75, min(1.8, rate)), 0.72)
+        utterance.rate = min(max(mapped, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
+        utterance.volume = 1.0
+        synth.speak(utterance)
+        return true
     }
 
     func stop() {
@@ -177,14 +211,22 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         var req = URLRequest(url: url)
         req.timeoutInterval = 4.0
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.googleInflight.remove(key)
-                guard let data, data.count > 256 else {
+                let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let isHtml = data?.first == UInt8(ascii: "<")
+                guard statusCode == 200, !isHtml, let data, data.count > 256 else {
+                    self.googleConsecutiveFails += 1
+                    if statusCode == 429 || statusCode == 403 || self.googleConsecutiveFails >= 2 {
+                        self.googleBlockedUntil = Date().addingTimeInterval(90)
+                    }
                     completion(nil)
                     return
                 }
+                self.googleConsecutiveFails = 0
+                self.googleBlockedUntil = nil
                 self.googleAudioCache[key] = data
                 self.googleCacheOrder.append(key)
                 while self.googleCacheOrder.count > 48 {
@@ -196,24 +238,34 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         }.resume()
     }
 
-    private func speakViaGoogleOnline(text: String, targetLang: String, rate: Float, gen: UInt64) {
+    private func speakViaGoogleOnline(text: String, targetLang: String, rate: Float, voicePref: String, gen: UInt64) {
         let chunks = splitSpeechChunks(text, maxLen: 180)
         guard let first = chunks.first else {
             finishSpeech(expectedGen: gen)
             return
         }
         activeGoogleLang = bcp47(for: targetLang)
+        activeGoogleTargetCode = targetLang
         activeGoogleRate = rate
+        activeGoogleFullText = text
+        activeGoogleVoicePref = voicePref
         pendingChunks = Array(chunks.dropFirst())
-        playGoogleChunk(first, tl: activeGoogleLang, rate: rate, gen: gen)
+        playGoogleChunk(first, tl: activeGoogleLang, rate: rate, gen: gen, isFirstChunk: true)
     }
 
-    private func playGoogleChunk(_ chunk: String, tl: String, rate: Float, gen: UInt64) {
+    private func playGoogleChunk(_ chunk: String, tl: String, rate: Float, gen: UInt64, isFirstChunk: Bool) {
         let key = "\(tl)|\(chunk)"
         fetchGoogleAudio(chunk: chunk, tl: tl, key: key) { [weak self] data in
             guard let self, self.speakGen == gen else { return }
             guard let data else {
-                self.advanceOrFinishGoogle(gen: gen)
+                if isFirstChunk {
+                    self.pendingChunks.removeAll()
+                    if !self.speakViaSystemVoice(text: self.activeGoogleFullText, targetLang: self.activeGoogleTargetCode, rate: rate, voicePref: self.activeGoogleVoicePref, gen: gen) {
+                        self.finishSpeech(expectedGen: gen)
+                    }
+                } else {
+                    self.advanceOrFinishGoogle(gen: gen)
+                }
                 return
             }
             do {
@@ -224,7 +276,14 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
                 self.audioPlayer = player
                 player.play()
             } catch {
-                self.advanceOrFinishGoogle(gen: gen)
+                if isFirstChunk {
+                    self.pendingChunks.removeAll()
+                    if !self.speakViaSystemVoice(text: self.activeGoogleFullText, targetLang: self.activeGoogleTargetCode, rate: rate, voicePref: self.activeGoogleVoicePref, gen: gen) {
+                        self.finishSpeech(expectedGen: gen)
+                    }
+                } else {
+                    self.advanceOrFinishGoogle(gen: gen)
+                }
             }
         }
     }
@@ -233,7 +292,7 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         guard speakGen == gen else { return }
         if !pendingChunks.isEmpty {
             let next = pendingChunks.removeFirst()
-            playGoogleChunk(next, tl: activeGoogleLang, rate: activeGoogleRate, gen: gen)
+            playGoogleChunk(next, tl: activeGoogleLang, rate: activeGoogleRate, gen: gen, isFirstChunk: false)
             return
         }
         finishSpeech(expectedGen: gen)

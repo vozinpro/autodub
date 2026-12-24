@@ -59,7 +59,7 @@ final class AutoDubViewModel: ObservableObject {
     }
 
     var currentVoiceSummary: String {
-        speech.availableVoicesSummary(for: targetLang)
+        speech.availableVoicesSummary(for: targetLang, voicePref: voicePref)
     }
 
     var overlayBadgeText: String {
@@ -68,7 +68,7 @@ final class AutoDubViewModel: ObservableObject {
         if browser.isAdPlaying { return "Auto Dub · \(lang) · Quảng cáo YouTube" }
         if loadingKey != nil { return "Auto Dub · \(lang) · Đang tải phụ đề..." }
         if !rateLocked && session != nil { return "Auto Dub · \(lang) · Đang căn tốc độ (\(pace))" }
-        return "Auto Dub · \(lang) · \(speech.availableVoicesSummary(for: targetLang)) · \(pace)"
+        return "Auto Dub · \(lang) · \(speech.availableVoicesSummary(for: targetLang, voicePref: voicePref)) · \(pace)"
     }
 
     init() {
@@ -676,10 +676,10 @@ struct MacControlView: View {
                     }
 
                     Picker("Giọng đọc", selection: $vm.voicePref) {
-                        Text("Tự động (macOS Siri / Google)").tag("auto")
+                        Text("Tự động (Google Online → Siri)").tag("auto")
+                        Text("Google Online").tag("google_tts")
                         Text("macOS Nữ").tag("female")
                         Text("macOS Nam").tag("male")
-                        Text("Google Online").tag("google_tts")
                     }
 
                     HStack {

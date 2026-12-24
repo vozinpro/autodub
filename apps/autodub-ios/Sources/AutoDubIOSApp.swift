@@ -162,34 +162,36 @@ final class IOSAutoDubViewModel: ObservableObject {
         let b = bridge
         let tgt = targetLang
         let rate = speechRate
-        Task.detached { [weak self] in
-            do {
-                var loaded = try b.loadVideoSession(videoIdOrUrl: videoId, targetLang: tgt, baseRate: rate)
-                if !loaded.alreadyTargetLang && !loaded.segments.isEmpty {
-                    let firstEnd = min(8, loaded.segments.count)
-                    let inputs = loaded.segments[0..<firstEnd].map(\.textSrc)
-                    if let lines = try? b.translateBatch(inputs: inputs, srcLang: loaded.sourceLang, targetLang: tgt) {
-                        for (i, l) in lines.enumerated() where i < firstEnd && !l.isEmpty {
-                            loaded.segments[i].textTranslated = l
+        Task { [weak self] in
+            let result: Result<LoadedSession, Error> = await Task.detached {
+                do {
+                    var loaded = try b.loadVideoSession(videoIdOrUrl: videoId, targetLang: tgt, baseRate: rate)
+                    if !loaded.alreadyTargetLang && !loaded.segments.isEmpty {
+                        let firstEnd = min(8, loaded.segments.count)
+                        let inputs = loaded.segments[0..<firstEnd].map(\.textSrc)
+                        if let lines = try? b.translateBatch(inputs: inputs, srcLang: loaded.sourceLang, targetLang: tgt) {
+                            for (i, l) in lines.enumerated() where i < firstEnd && !l.isEmpty {
+                                loaded.segments[i].textTranslated = l
+                            }
                         }
                     }
+                    return .success(loaded)
+                } catch {
+                    return .failure(error)
                 }
-                let finalSess = loaded
-                await MainActor.run {
-                    guard let self, self.loadingKey == key else { return }
-                    self.loadingKey = nil
-                    self.session = finalSess
-                    self.calibratedRate = b.calibrateRate(segments: finalSess.segments, anchorMs: 0, targetLang: tgt, baseRate: rate)
-                    self.statusText = finalSess.alreadyTargetLang
-                        ? "Video đã đúng ngôn ngữ đích (\(tgt))"
-                        : "Sẵn sàng · \(finalSess.segments.count) câu"
-                }
-            } catch {
-                await MainActor.run {
-                    guard let self, self.loadingKey == key else { return }
-                    self.loadingKey = nil
-                    self.statusText = "Lỗi phụ đề: \(error.localizedDescription)"
-                }
+            }.value
+
+            guard let self, self.loadingKey == key else { return }
+            self.loadingKey = nil
+            switch result {
+            case .success(let finalSess):
+                self.session = finalSess
+                self.calibratedRate = b.calibrateRate(segments: finalSess.segments, anchorMs: 0, targetLang: tgt, baseRate: rate)
+                self.statusText = finalSess.alreadyTargetLang
+                    ? "Video đã đúng ngôn ngữ đích (\(tgt))"
+                    : "Sẵn sàng · \(finalSess.segments.count) câu"
+            case .failure(let error):
+                self.statusText = "Lỗi phụ đề: \(error.localizedDescription)"
             }
         }
     }
@@ -207,17 +209,17 @@ final class IOSAutoDubViewModel: ObservableObject {
         let tgt = active.targetLang
         let src = active.sourceLang
 
-        Task.detached { [weak self] in
-            let lines = try? b.translateBatch(inputs: inputs, srcLang: src, targetLang: tgt)
-            await MainActor.run {
-                guard let self else { return }
-                self.translatingWindow = false
-                guard var cur = self.session, cur.videoId == vid, cur.targetLang == tgt, let lines else { return }
-                for (i, l) in lines.enumerated() where rel + i < cur.segments.count && !l.isEmpty {
-                    cur.segments[rel + i].textTranslated = l
-                }
-                self.session = cur
+        Task { [weak self] in
+            let lines = await Task.detached {
+                try? b.translateBatch(inputs: inputs, srcLang: src, targetLang: tgt)
+            }.value
+            guard let self else { return }
+            self.translatingWindow = false
+            guard var cur = self.session, cur.videoId == vid, cur.targetLang == tgt, let lines else { return }
+            for (i, l) in lines.enumerated() where rel + i < cur.segments.count && !l.isEmpty {
+                cur.segments[rel + i].textTranslated = l
             }
+            self.session = cur
         }
     }
 }

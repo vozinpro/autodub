@@ -7,6 +7,10 @@ final class SubtitleOverlayController {
     private var hostingView: NSHostingView<SubtitleOverlayView>?
     private var lastAppliedRect: NSRect = .zero
     private var lastVideoId: String?
+    private var userDragOffset: CGSize = .zero
+    private var dragStartOrigin: NSPoint?
+    private var dragBaseOffset: CGSize = .zero
+    private var isDragging = false
 
     func update(state: AutoDubViewModel) {
         let shouldShow = state.autoDetectEnabled && state.showOverlay && state.overlayVisibleNow
@@ -28,8 +32,44 @@ final class SubtitleOverlayController {
         panel?.orderFrontRegardless()
     }
 
+    func handleDragChanged(translation: CGSize) {
+        guard let panel else { return }
+        if !isDragging {
+            isDragging = true
+            dragStartOrigin = panel.frame.origin
+            dragBaseOffset = userDragOffset
+        }
+        guard let startOrigin = dragStartOrigin else { return }
+        let nextOffset = CGSize(
+            width: dragBaseOffset.width + translation.width,
+            height: dragBaseOffset.height - translation.height
+        )
+        userDragOffset = nextOffset
+        let newOrigin = NSPoint(
+            x: (startOrigin.x + translation.width).rounded(),
+            y: (startOrigin.y - translation.height).rounded()
+        )
+        panel.setFrameOrigin(newOrigin)
+        lastAppliedRect = panel.frame
+    }
+
+    func handleDragEnded() {
+        isDragging = false
+        dragStartOrigin = nil
+    }
+
+    func resetPosition() {
+        userDragOffset = .zero
+        lastAppliedRect = .zero
+    }
+
     private func createPanel(state: AutoDubViewModel) {
-        let view = SubtitleOverlayView(vm: state)
+        let view = SubtitleOverlayView(
+            vm: state,
+            onDragChanged: { [weak self] tr in self?.handleDragChanged(translation: tr) },
+            onDragEnded: { [weak self] in self?.handleDragEnded() },
+            onDoubleTapReset: { [weak self] in self?.resetPosition() }
+        )
         let hosting = NSHostingView(rootView: view)
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let width: CGFloat = min(820, max(520, screen.width * 0.56))
@@ -56,7 +96,7 @@ final class SubtitleOverlayController {
     }
 
     private func repositionPanel(state: AutoDubViewModel) {
-        guard let panel, let rect = state.browser.videoRectNS, rect.width >= 260, rect.height >= 140 else {
+        guard !isDragging, let panel, let rect = state.browser.videoRectNS, rect.width >= 260, rect.height >= 140 else {
             return
         }
 
@@ -65,9 +105,9 @@ final class SubtitleOverlayController {
 
         let desiredW = min(max(rect.width * 0.78, 360), min(860, rect.width - 20))
         let desiredH = max(92, min(148, panel.frame.height))
-        var targetX = rect.midX - desiredW / 2
+        var targetX = rect.midX - desiredW / 2 + userDragOffset.width
         let bottomPad: CGFloat = state.browser.isFullscreen ? 62 : 18
-        var targetY = rect.minY + bottomPad
+        var targetY = rect.minY + bottomPad + userDragOffset.height
 
         targetX = max(bounds.minX + 8, min(targetX, bounds.maxX - desiredW - 8))
         targetY = max(bounds.minY + 8, min(targetY, rect.maxY - desiredH - 8))
@@ -85,10 +125,16 @@ final class SubtitleOverlayController {
 
 struct SubtitleOverlayView: View {
     @ObservedObject var vm: AutoDubViewModel
+    var onDragChanged: (CGSize) -> Void = { _ in }
+    var onDragEnded: () -> Void = {}
+    var onDoubleTapReset: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.55))
                 Circle()
                     .fill(vm.browser.isAdPlaying ? Color.orange : (vm.isSpeaking ? Color.green : (vm.browser.detected ? Color.blue : Color.gray)))
                     .frame(width: 7, height: 7)
@@ -136,6 +182,19 @@ struct SubtitleOverlayView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1)
         )
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { value in
+                    onDragChanged(value.translation)
+                }
+                .onEnded { _ in
+                    onDragEnded()
+                }
+        )
+        .onTapGesture(count: 2) {
+            onDoubleTapReset()
+        }
         .padding(4)
     }
 }

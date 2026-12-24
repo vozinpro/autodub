@@ -41,6 +41,8 @@ final class AutoDubViewModel: ObservableObject {
     private var calibStartedAt: Date?
     private var translatingWindow = false
     private var lastPosMs: UInt64 = 0
+    private var lastRawClockMs: UInt64 = 0
+    private var lastRawClockAt: Date?
     private var fallbackClockExactMs: Double = 0
     private var lastTickDate = Date()
     private var wasAdPlaying = false
@@ -215,24 +217,43 @@ final class AutoDubViewModel: ObservableObject {
                 wasAdPlaying = false
                 lastSpokenIdx = nil
                 lastPosMs = 0
+                lastRawClockMs = 0
+                lastRawClockAt = nil
                 fallbackClockExactMs = 0
                 calibStartedAt = nil
                 rateLocked = false
                 speech.stop()
                 isSpeaking = false
+                primarySubtitleText = ""
+                secondarySubtitleText = ""
             }
 
             if detectedMedia.positionMs > 0 {
-                let jumpedBack = lastPosMs > 0 && detectedMedia.positionMs + 1500 < lastPosMs
-                let jumpedForward = lastPosMs > 0 && detectedMedia.positionMs > lastPosMs + 6500
+                let rawPos = detectedMedia.positionMs
+                let now = Date()
+                let effectivePos: UInt64
+                if detectedMedia.supportsJsControl {
+                    effectivePos = rawPos
+                } else {
+                    // AX slider updates in 1s integer steps; interpolate smoothly between whole seconds
+                    // and add a 400ms lookahead lead so subtitles & voice never trail behind speech.
+                    if rawPos != lastRawClockMs {
+                        lastRawClockMs = rawPos
+                        lastRawClockAt = now
+                    }
+                    let subSecondMs = lastRawClockAt.map { min(950.0, max(0.0, now.timeIntervalSince($0) * 1000.0)) } ?? 0.0
+                    effectivePos = rawPos + UInt64(subSecondMs) + (detectedMedia.isPlaying ? 400 : 0)
+                }
+
+                let jumpedBack = lastPosMs > 0 && effectivePos + 1500 < lastPosMs
+                let jumpedForward = lastPosMs > 0 && effectivePos > lastPosMs + 6500
                 if jumpedBack || jumpedForward {
-                    let newPos = detectedMedia.positionMs
-                    lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < newPos })
+                    lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < effectivePos })
                     speech.stop()
                     isSpeaking = false
                 }
-                lastPosMs = detectedMedia.positionMs
-                fallbackClockExactMs = Double(detectedMedia.positionMs)
+                lastPosMs = effectivePos
+                fallbackClockExactMs = Double(effectivePos)
             } else if detectedMedia.isPlaying {
                 fallbackClockExactMs += elapsedMs
             }
@@ -299,7 +320,7 @@ final class AutoDubViewModel: ObservableObject {
             return
         }
 
-        let posMs = detectedMedia.positionMs > 0 ? detectedMedia.positionMs : fallbackClockMs
+        let posMs = detectedMedia.positionMs > 0 ? lastPosMs : fallbackClockMs
         updateCurrentSubtitle(active: active, posMs: posMs)
         translateLookaheadIfNeeded(active: active, posMs: posMs)
 
@@ -342,7 +363,7 @@ final class AutoDubViewModel: ObservableObject {
                 {
                     let seg = active.segments[dir.segmentIndex]
                     let lagMs = posMs > seg.startMs ? (posMs - seg.startMs) : 0
-                    let catchUpBoost: Float = lagMs > 1500 ? 0.25 : (lagMs > 700 ? 0.15 : 0.0)
+                    let catchUpBoost: Float = lagMs > 900 ? 0.22 : (lagMs > 400 ? 0.12 : 0.0)
                     let effectiveRate = min(1.65, dir.speechRate + catchUpBoost)
                     lastSpokenIdx = seg.id
                     isSpeaking = true
@@ -366,6 +387,8 @@ final class AutoDubViewModel: ObservableObject {
         calibStartedAt = nil
         rateLocked = false
         lastPosMs = 0
+        lastRawClockMs = 0
+        lastRawClockAt = nil
         fallbackClockExactMs = 0
         speech.stop()
         isSpeaking = false

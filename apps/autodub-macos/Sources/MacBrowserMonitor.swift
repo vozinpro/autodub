@@ -710,15 +710,21 @@ enum MacBrowserMonitor {
 
     private static func inspectPlayerChildrenAX(root: AXUIElement, depth: Int, info: inout AXPlayerInfo, diag: inout [String]) {
         if depth > 12 { return }
-        var roleRef: CFTypeRef?
-        let role = (AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success) ? (roleRef as? String ?? "") : ""
         var clsRef: CFTypeRef?
         let classes: [String] = (AXUIElementCopyAttributeValue(root, "AXDOMClassList" as CFString, &clsRef) == .success)
             ? (clsRef as? [String] ?? [])
             : []
 
-        if classes.contains(where: { $0.hasPrefix("ytp-ad-") }) {
-            info.isAd = true
+        // Check visible Skip Ad button / ad preview only when element actually has non-zero bounds
+        if classes.contains("ytp-ad-skip-button") || classes.contains("ytp-ad-skip-button-modern") || classes.contains("ytp-ad-preview-text") {
+            var szRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(root, kAXSizeAttribute as CFString, &szRef) == .success, let sv = szRef {
+                var sz = CGSize.zero
+                AXValueGetValue(sv as! AXValue, .cgSize, &sz)
+                if sz.width > 4 && sz.height > 4 {
+                    info.isAd = true
+                }
+            }
         }
 
         // Only read YouTube's timeline slider (`ytp-progress-bar`), never `ytp-volume-panel`!
@@ -756,13 +762,13 @@ enum MacBrowserMonitor {
             info.durationMs = ms
         }
 
-        for attr in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+        for attr in [kAXTitleAttribute, kAXDescriptionAttribute] {
             var valRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(root, attr as CFString, &valRef) == .success,
                let text = (valRef as? String)?.lowercased(),
                !text.isEmpty
             {
-                if text.contains("skip ad") || text.contains("bỏ qua quảng cáo") || text == "skip" || text == "bỏ qua" || text.contains("quảng cáo ·") || text.contains("sponsored ·") {
+                if text.contains("skip ad") || text.contains("bỏ qua quảng cáo") {
                     info.isAd = true
                 }
             }

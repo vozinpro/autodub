@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:$PATH"
+export MACOSX_DEPLOYMENT_TARGET="13.0"
 
 ARCH="${1:-arm64}" # arm64 | universal
 OUT_DIR="$ROOT_DIR/dist"
@@ -68,6 +69,7 @@ swiftc \
   -framework SystemConfiguration \
   -o "$MACOS_BIN"
 
+chmod +x "$MACOS_BIN"
 echo "==> Ad-hoc code signing AutoDubTranslate.app..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 

@@ -49,6 +49,10 @@ final class AutoDubViewModel: ObservableObject {
         return browser.detected && (browser.isPlaying || browser.isAdPlaying || loadingKey != nil || session != nil)
     }
 
+    var currentVoiceSummary: String {
+        speech.availableVoicesSummary(for: targetLang)
+    }
+
     var overlayBadgeText: String {
         let lang = targetLang.uppercased()
         let pace = String(format: "%.2fx", calibratedRate)
@@ -534,7 +538,7 @@ struct MacControlView: View {
                 }
 
                 HStack {
-                    Text("Giọng hiện tại: \(vm.speech.availableVoicesSummary(for: vm.targetLang))")
+                    Text("Giọng hiện tại: \(vm.currentVoiceSummary)")
                         .font(.caption)
                     Spacer()
                     Button("Tải giọng Siri nâng cao") { vm.openSpokenContentSettings() }

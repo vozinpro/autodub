@@ -576,7 +576,7 @@ enum MacBrowserMonitor {
     }
 
     private static func findWebAreaAX(root: AXUIElement, depth: Int = 0) -> AXUIElement? {
-        if depth > 10 { return nil }
+        if depth > 14 { return nil }
         var roleRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success,
            let role = roleRef as? String,
@@ -607,7 +607,7 @@ enum MacBrowserMonitor {
         var roleRef: CFTypeRef?
         let role = (AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success) ? (roleRef as? String ?? "") : ""
 
-        if domId == "masthead-container" || domId == "guide" || domId == "related" || domId == "comments" {
+        if domId == "masthead-container" || domId == "guide" || domId == "related" || domId == "comments" || domId == "below" || domId == "secondary" || domId == "chat" {
             return AXPlayerInfo()
         }
 
@@ -754,7 +754,7 @@ enum MacBrowserMonitor {
         guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let children = childrenRef as? [AXUIElement]
         else { return }
-        for child in children.prefix(28) {
+        for child in children.prefix(48) {
             inspectPlayerChildrenAX(root: child, depth: depth + 1, info: &info, diag: &diag)
         }
     }
@@ -778,7 +778,7 @@ enum MacBrowserMonitor {
             if idx == 0 || title.localizedCaseInsensitiveContains("youtube") || webArea != nil {
                 if let wa = webArea {
                     let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
-                    var budget = 2500
+                    var budget = 6000
                     let playerInfo = findMoviePlayerAX(root: wa, depth: 0, budget: &budget, diag: &diag)
                     diag.append("budgetLeft=\(budget)")
                     return (title, winRect, playerInfo)

@@ -65,6 +65,7 @@ swiftc \
   -framework SwiftUI \
   -framework AVFoundation \
   -framework ApplicationServices \
+  -framework IOKit \
   -framework Security \
   -framework SystemConfiguration \
   -o "$MACOS_BIN"

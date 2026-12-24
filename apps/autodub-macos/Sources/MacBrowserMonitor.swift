@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import IOKit.pwr_mgt
 
 struct MacBrowserMedia: Sendable {
     var detected: Bool = false
@@ -47,20 +48,17 @@ enum MacBrowserMonitor {
     private final class MediaRemoteLoader {
         static let shared = MediaRemoteLoader()
         private let handle: UnsafeMutableRawPointer?
-        private let getInfoSym: UnsafeMutableRawPointer?
         private let getPlayingSym: UnsafeMutableRawPointer?
-        private var infoBlocked = false
 
         private init() {
             handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW)
-            getInfoSym = handle.flatMap { dlsym($0, "MRMediaRemoteGetNowPlayingInfo") }
             getPlayingSym = handle.flatMap { dlsym($0, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") }
         }
 
         func snapshot() -> NowPlayingSnapshot {
             var snap = NowPlayingSnapshot()
             if let sym = getPlayingSym {
-                typealias Fn = @convention(c) (DispatchQueue, @escaping (Bool) -> Void) -> Void
+                typealias Fn = @convention(c) (DispatchQueue, @escaping @convention(block) (Bool) -> Void) -> Void
                 let fn = unsafeBitCast(sym, to: Fn.self)
                 let sema = DispatchSemaphore(value: 0)
                 fn(DispatchQueue.global(qos: .userInitiated)) { playing in
@@ -70,41 +68,32 @@ enum MacBrowserMonitor {
                 }
                 _ = sema.wait(timeout: .now() + 0.35)
             }
-
-            if !infoBlocked, let sym = getInfoSym {
-                typealias Fn = @convention(c) (DispatchQueue, @escaping ([String: Any]) -> Void) -> Void
-                let fn = unsafeBitCast(sym, to: Fn.self)
-                let sema = DispatchSemaphore(value: 0)
-                fn(DispatchQueue.global(qos: .userInitiated)) { info in
-                    if !info.isEmpty {
-                        snap.hasData = true
-                        snap.title = (info["kMRMediaRemoteNowPlayingInfoTitle"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        snap.artist = (info["kMRMediaRemoteNowPlayingInfoArtist"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                        let rate = (info["kMRMediaRemoteNowPlayingInfoPlaybackRate"] as? NSNumber)?.doubleValue ?? 0
-                        if rate > 0.05 { snap.isPlaying = true }
-                        let baseElapsed = (info["kMRMediaRemoteNowPlayingInfoElapsedTime"] as? NSNumber)?.doubleValue ?? 0
-                        let dur = (info["kMRMediaRemoteNowPlayingInfoDuration"] as? NSNumber)?.doubleValue ?? 0
-                        var adjElapsed = max(0, baseElapsed)
-                        if snap.isPlaying, let ts = info["kMRMediaRemoteNowPlayingInfoTimestamp"] as? Date {
-                            let delta = max(0, min(600, Date().timeIntervalSince(ts)))
-                            adjElapsed += delta * (rate > 0.1 ? rate : 1.0)
-                        }
-                        if dur > 0 {
-                            adjElapsed = min(adjElapsed, dur)
-                            snap.durationMs = UInt64(dur * 1000.0)
-                        }
-                        snap.elapsedMs = UInt64(adjElapsed * 1000.0)
-                    }
-                    sema.signal()
-                }
-                _ = sema.wait(timeout: .now() + 0.35)
-                // Avoid spamming mediaremoted every 350ms on macOS 15.4+ when NowPlayingInfo is blocked for app bundles.
-                if !snap.hasData && snap.hasPlayingState {
-                    infoBlocked = true
-                }
-            }
             return snap
         }
+    }
+
+    private static func isBrowserMediaPlayingViaPowerAssertions(pid: pid_t) -> Bool? {
+        var ref: Unmanaged<CFDictionary>?
+        guard IOPMCopyAssertionsByProcess(&ref) == kIOReturnSuccess,
+              let dict = ref?.takeRetainedValue() as? [NSNumber: [[String: Any]]]
+        else {
+            return nil
+        }
+        let pidToken = ":\(pid)-"
+        for (ownerPid, assertions) in dict {
+            let pidInt = ownerPid.int32Value
+            for item in assertions {
+                let name = (item["AssertName"] as? String ?? "").lowercased()
+                if pidInt == pid {
+                    if name.contains("htmlmediaelement") || name.contains("playing video") || name.contains("playing audio") || name.contains("video wake lock") || name.contains("media playback") {
+                        return true
+                    }
+                } else if name.contains(pidToken) && name.contains("media playback") {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     static func isAccessibilityTrusted(prompt: Bool = false) -> Bool {
@@ -192,7 +181,7 @@ enum MacBrowserMonitor {
                     windowTitle: title,
                     url: nil,
                     videoId: nil,
-                    isPlaying: (nowPlaying.hasData || nowPlaying.hasPlayingState) ? nowPlaying.isPlaying : true,
+                    isPlaying: (isBrowserMediaPlayingViaPowerAssertions(pid: app.processIdentifier) ?? false) || ((nowPlaying.hasData || nowPlaying.hasPlayingState) ? nowPlaying.isPlaying : true),
                     isAdPlaying: isAd,
                     positionMs: isAd ? 0 : nowPlaying.elapsedMs,
                     durationMs: nowPlaying.durationMs,
@@ -444,11 +433,14 @@ enum MacBrowserMonitor {
         } else if jsField == "JSBLOCKED" {
             jsBlocked = true
             isAd = detectAdFromNowPlaying(tabTitle: title, nowPlaying: nowPlaying)
+            let powerPlaying = isBrowserMediaPlayingViaPowerAssertions(pid: pid)
             if nowPlaying.hasData {
                 hasClock = true
-                playing = nowPlaying.isPlaying
+                playing = (powerPlaying == true) || nowPlaying.isPlaying
                 posMs = isAd ? 0 : nowPlaying.elapsedMs
                 durMs = nowPlaying.durationMs
+            } else if let pp = powerPlaying {
+                playing = pp || nowPlaying.isPlaying
             } else if nowPlaying.hasPlayingState {
                 playing = nowPlaying.isPlaying
             } else {

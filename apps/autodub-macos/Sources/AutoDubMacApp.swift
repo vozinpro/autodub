@@ -65,9 +65,6 @@ final class AutoDubViewModel: ObservableObject {
         let pace = String(format: "%.2fx", calibratedRate)
         if browser.isAdPlaying { return "Auto Dub · \(lang) · Quảng cáo YouTube" }
         if loadingKey != nil { return "Auto Dub · \(lang) · Đang tải phụ đề..." }
-        if browser.safariJsBlocked && !accessibilityGranted {
-            return "Auto Dub · \(lang) · Bật JS Safari để bắt quảng cáo"
-        }
         if !rateLocked && session != nil { return "Auto Dub · \(lang) · Đang căn tốc độ (\(pace))" }
         return "Auto Dub · \(lang) · \(speech.availableVoicesSummary(for: targetLang)) · \(pace)"
     }
@@ -608,22 +605,9 @@ struct MacControlView: View {
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
 
-                if vm.browser.safariJsBlocked {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Safari đang chặn 'Allow JavaScript from Apple Events' — nên chưa bắt được quảng cáo YouTube, chưa đọc giờ tua chính xác và chưa tự giảm âm video.")
-                            .font(.caption.bold())
-                        Text("Cách bật 1 lần: Mở Safari → Settings (⌘,) → Advanced → tích 'Show features for web developers' → sang tab Developer → tích 'Allow JavaScript from Apple Events'.")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding(10)
-                    .background(Color.orange.opacity(0.16))
-                    .cornerRadius(10)
-                }
-
                 if !vm.accessibilityGranted {
                     HStack {
-                        Text("Cấp quyền Accessibility để đọc vị trí khung video & nhận diện quảng cáo qua UI.")
+                        Text("Cấp quyền Accessibility (1 lần) để Auto Dub đọc chính xác timeline YouTube, khung video và tự tạm dừng khi có quảng cáo.")
                             .font(.caption)
                         Spacer()
                         Button("Cấp quyền") { vm.requestAccessibility() }

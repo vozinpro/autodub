@@ -146,8 +146,9 @@ final class AutoDubViewModel: ObservableObject {
 
         let shouldDuck = autoDetectEnabled && voiceEnabled && (session?.alreadyTargetLang == false) && browser.isPlaying
         let duckVal = duckVolume
+        let prefBundle = browser.bundleId.isEmpty ? nil : browser.bundleId
         let detectedMedia = await Task.detached(priority: .utility) {
-            MacBrowserMonitor.detectActiveYouTube(duckVolume: duckVal, shouldDuck: shouldDuck)
+            MacBrowserMonitor.detectActiveYouTube(preferredBundleId: prefBundle, duckVolume: duckVal, shouldDuck: shouldDuck)
         }.value
 
         let elapsedMs = UInt64(max(0, Date().timeIntervalSince(lastTickDate) * 1000))
@@ -438,6 +439,16 @@ struct MacControlView: View {
                 .padding()
                 .background(Color(NSColor.controlBackgroundColor))
                 .cornerRadius(12)
+
+                if vm.browser.safariJsBlocked {
+                    HStack {
+                        Text("Safari đang tắt 'Allow JavaScript from Apple Events' (vào Safari -> Settings -> Advanced -> Show features for web developers -> Developer để bật đồng bộ tua chính xác).")
+                            .font(.caption2)
+                    }
+                    .padding(10)
+                    .background(Color.blue.opacity(0.14))
+                    .cornerRadius(10)
+                }
 
                 if !vm.accessibilityGranted {
                     HStack {

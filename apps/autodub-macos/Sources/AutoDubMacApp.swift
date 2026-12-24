@@ -41,16 +41,18 @@ final class AutoDubViewModel: ObservableObject {
     private var lastPosMs: UInt64 = 0
     private var fallbackClockMs: UInt64 = 0
     private var lastTickDate = Date()
+    private var wasAdPlaying = false
 
     var overlayVisibleNow: Bool {
         guard autoDetectEnabled, showOverlay else { return false }
         if let sess = session, sess.alreadyTargetLang { return false }
-        return browser.detected && (browser.isPlaying || loadingKey != nil || session != nil)
+        return browser.detected && (browser.isPlaying || browser.isAdPlaying || loadingKey != nil || session != nil)
     }
 
     var overlayBadgeText: String {
         let lang = targetLang.uppercased()
         let pace = String(format: "%.2fx", calibratedRate)
+        if browser.isAdPlaying { return "Auto Dub · \(lang) · Quảng cáo YouTube" }
         if loadingKey != nil { return "Auto Dub · \(lang) · Đang tải phụ đề..." }
         if !rateLocked && session != nil { return "Auto Dub · \(lang) · Đang căn tốc độ (\(pace))" }
         return "Auto Dub · \(lang) · \(speech.availableVoicesSummary(for: targetLang)) · \(pace)"
@@ -159,19 +161,38 @@ final class AutoDubViewModel: ObservableObject {
             titleToVideoId[detectedMedia.windowTitle] = vid
         }
 
-        if detectedMedia.positionMs > 0 {
-            let jumpedBack = lastPosMs > 0 && detectedMedia.positionMs + 1500 < lastPosMs
-            let jumpedForward = lastPosMs > 0 && detectedMedia.positionMs > lastPosMs + 6500
-            if jumpedBack || jumpedForward {
-                let newPos = detectedMedia.positionMs
-                lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < newPos })
+        if detectedMedia.isAdPlaying {
+            wasAdPlaying = true
+            if speech.isSpeaking {
                 speech.stop()
                 isSpeaking = false
             }
-            lastPosMs = detectedMedia.positionMs
-            fallbackClockMs = detectedMedia.positionMs
-        } else if detectedMedia.isPlaying {
-            fallbackClockMs &+= elapsedMs
+        } else {
+            if wasAdPlaying {
+                wasAdPlaying = false
+                lastSpokenIdx = nil
+                lastPosMs = 0
+                fallbackClockMs = 0
+                calibStartedAt = nil
+                rateLocked = false
+                speech.stop()
+                isSpeaking = false
+            }
+
+            if detectedMedia.positionMs > 0 {
+                let jumpedBack = lastPosMs > 0 && detectedMedia.positionMs + 1500 < lastPosMs
+                let jumpedForward = lastPosMs > 0 && detectedMedia.positionMs > lastPosMs + 6500
+                if jumpedBack || jumpedForward {
+                    let newPos = detectedMedia.positionMs
+                    lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < newPos })
+                    speech.stop()
+                    isSpeaking = false
+                }
+                lastPosMs = detectedMedia.positionMs
+                fallbackClockMs = detectedMedia.positionMs
+            } else if detectedMedia.isPlaying {
+                fallbackClockMs &+= elapsedMs
+            }
         }
 
         guard autoDetectEnabled else {
@@ -216,6 +237,14 @@ final class AutoDubViewModel: ObservableObject {
         guard let active = session else { return }
         if active.alreadyTargetLang {
             phase = "Video đã dùng đúng ngôn ngữ đích (\(targetLang)) — tự bỏ qua."
+            return
+        }
+
+        if detectedMedia.isAdPlaying {
+            phase = "Đang chiếu quảng cáo YouTube — chờ vào video chính..."
+            primarySubtitleText = "Đang chiếu quảng cáo YouTube (phụ đề đã sẵn sàng)..."
+            secondarySubtitleText = ""
+            translateLookaheadIfNeeded(active: active, posMs: 0)
             return
         }
 

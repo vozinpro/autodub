@@ -5,6 +5,8 @@ import SwiftUI
 final class SubtitleOverlayController {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<SubtitleOverlayView>?
+    private var lastAppliedRect: NSRect = .zero
+    private var lastVideoId: String?
 
     func update(state: AutoDubViewModel) {
         let shouldShow = state.autoDetectEnabled && state.showOverlay && state.overlayVisibleNow
@@ -16,6 +18,13 @@ final class SubtitleOverlayController {
         if panel == nil {
             createPanel(state: state)
         }
+
+        if lastVideoId != state.session?.videoId {
+            lastVideoId = state.session?.videoId
+            lastAppliedRect = .zero
+        }
+
+        repositionPanel(state: state)
         panel?.orderFrontRegardless()
     }
 
@@ -23,8 +32,8 @@ final class SubtitleOverlayController {
         let view = SubtitleOverlayView(vm: state)
         let hosting = NSHostingView(rootView: view)
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let width: CGFloat = min(820, max(540, screen.width * 0.56))
-        let height: CGFloat = 136
+        let width: CGFloat = min(820, max(520, screen.width * 0.56))
+        let height: CGFloat = 128
         let originX = screen.midX - width / 2
         let originY = screen.minY + 46
 
@@ -37,12 +46,40 @@ final class SubtitleOverlayController {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = true
-        p.level = .floating
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Status bar level ensures the subtitle overlay stays visible even above native macOS Fullscreen browser Spaces.
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.isMovableByWindowBackground = true
         p.contentView = hosting
         self.panel = p
         self.hostingView = hosting
+    }
+
+    private func repositionPanel(state: AutoDubViewModel) {
+        guard let panel, let rect = state.browser.videoRectNS, rect.width >= 260, rect.height >= 140 else {
+            return
+        }
+
+        let hostScreen = NSScreen.screens.first(where: { $0.frame.intersects(rect) }) ?? NSScreen.main
+        let bounds = state.browser.isFullscreen ? (hostScreen?.frame ?? rect) : (hostScreen?.visibleFrame ?? rect)
+
+        let desiredW = min(max(rect.width * 0.78, 360), min(860, rect.width - 20))
+        let desiredH = max(92, min(148, panel.frame.height))
+        var targetX = rect.midX - desiredW / 2
+        let bottomPad: CGFloat = state.browser.isFullscreen ? 62 : 18
+        var targetY = rect.minY + bottomPad
+
+        targetX = max(bounds.minX + 8, min(targetX, bounds.maxX - desiredW - 8))
+        targetY = max(bounds.minY + 8, min(targetY, rect.maxY - desiredH - 8))
+
+        let newFrame = NSRect(x: targetX.rounded(), y: targetY.rounded(), width: desiredW.rounded(), height: desiredH.rounded())
+        if abs(newFrame.origin.x - lastAppliedRect.origin.x) > 4
+            || abs(newFrame.origin.y - lastAppliedRect.origin.y) > 4
+            || abs(newFrame.width - lastAppliedRect.width) > 6
+        {
+            lastAppliedRect = newFrame
+            panel.setFrame(newFrame, display: true)
+        }
     }
 }
 
@@ -53,7 +90,7 @@ struct SubtitleOverlayView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(vm.isSpeaking ? Color.green : (vm.browser.detected ? Color.blue : Color.gray))
+                    .fill(vm.browser.isAdPlaying ? Color.orange : (vm.isSpeaking ? Color.green : (vm.browser.detected ? Color.blue : Color.gray)))
                     .frame(width: 7, height: 7)
                 Text(vm.overlayBadgeText)
                     .font(.system(size: 11, weight: .semibold))

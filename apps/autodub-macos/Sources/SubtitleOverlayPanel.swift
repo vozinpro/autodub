@@ -1,16 +1,19 @@
 import AppKit
 import SwiftUI
 
+private final class DraggableHostingView<Content: View>: NSHostingView<Content> {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
 @MainActor
-final class SubtitleOverlayController {
+final class SubtitleOverlayController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
-    private var hostingView: NSHostingView<SubtitleOverlayView>?
+    private var hostingView: DraggableHostingView<SubtitleOverlayView>?
     private var lastAppliedRect: NSRect = .zero
+    private var lastAutoOrigin: NSPoint?
     private var lastVideoId: String?
     private var userDragOffset: CGSize = .zero
-    private var dragStartOrigin: NSPoint?
-    private var dragBaseOffset: CGSize = .zero
-    private var isDragging = false
+    private var isProgrammaticMove = false
 
     func update(state: AutoDubViewModel) {
         let shouldShow = state.autoDetectEnabled && state.showOverlay && state.overlayVisibleNow
@@ -32,30 +35,17 @@ final class SubtitleOverlayController {
         panel?.orderFrontRegardless()
     }
 
-    func handleDragChanged(translation: CGSize) {
-        guard let panel else { return }
-        if !isDragging {
-            isDragging = true
-            dragStartOrigin = panel.frame.origin
-            dragBaseOffset = userDragOffset
+    nonisolated func windowDidMove(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            guard let self, !self.isProgrammaticMove, let panel = self.panel, let autoOrigin = self.lastAutoOrigin else {
+                return
+            }
+            self.userDragOffset = CGSize(
+                width: panel.frame.origin.x - autoOrigin.x,
+                height: panel.frame.origin.y - autoOrigin.y
+            )
+            self.lastAppliedRect = panel.frame
         }
-        guard let startOrigin = dragStartOrigin else { return }
-        let nextOffset = CGSize(
-            width: dragBaseOffset.width + translation.width,
-            height: dragBaseOffset.height - translation.height
-        )
-        userDragOffset = nextOffset
-        let newOrigin = NSPoint(
-            x: (startOrigin.x + translation.width).rounded(),
-            y: (startOrigin.y - translation.height).rounded()
-        )
-        panel.setFrameOrigin(newOrigin)
-        lastAppliedRect = panel.frame
-    }
-
-    func handleDragEnded() {
-        isDragging = false
-        dragStartOrigin = nil
     }
 
     func resetPosition() {
@@ -66,11 +56,9 @@ final class SubtitleOverlayController {
     private func createPanel(state: AutoDubViewModel) {
         let view = SubtitleOverlayView(
             vm: state,
-            onDragChanged: { [weak self] tr in self?.handleDragChanged(translation: tr) },
-            onDragEnded: { [weak self] in self?.handleDragEnded() },
             onDoubleTapReset: { [weak self] in self?.resetPosition() }
         )
-        let hosting = NSHostingView(rootView: view)
+        let hosting = DraggableHostingView(rootView: view)
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let width: CGFloat = min(820, max(520, screen.width * 0.56))
         let height: CGFloat = 128
@@ -89,14 +77,16 @@ final class SubtitleOverlayController {
         // Status bar level ensures the subtitle overlay stays visible even above native macOS Fullscreen browser Spaces.
         p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        p.isMovable = true
         p.isMovableByWindowBackground = true
+        p.delegate = self
         p.contentView = hosting
         self.panel = p
         self.hostingView = hosting
     }
 
     private func repositionPanel(state: AutoDubViewModel) {
-        guard !isDragging, let panel, let rect = state.browser.videoRectNS, rect.width >= 260, rect.height >= 140 else {
+        guard let panel, let rect = state.browser.videoRectNS, rect.width >= 260, rect.height >= 140 else {
             return
         }
 
@@ -105,28 +95,29 @@ final class SubtitleOverlayController {
 
         let desiredW = min(max(rect.width * 0.78, 360), min(860, rect.width - 20))
         let desiredH = max(92, min(148, panel.frame.height))
-        var targetX = rect.midX - desiredW / 2 + userDragOffset.width
+        let baseX = max(bounds.minX + 8, min(rect.midX - desiredW / 2, bounds.maxX - desiredW - 8))
         let bottomPad: CGFloat = state.browser.isFullscreen ? 62 : 18
-        var targetY = rect.minY + bottomPad + userDragOffset.height
+        let baseY = max(bounds.minY + 8, min(rect.minY + bottomPad, bounds.maxY - desiredH - 8))
+        lastAutoOrigin = NSPoint(x: baseX.rounded(), y: baseY.rounded())
 
-        targetX = max(bounds.minX + 8, min(targetX, bounds.maxX - desiredW - 8))
-        targetY = max(bounds.minY + 8, min(targetY, rect.maxY - desiredH - 8))
+        let targetX = max(bounds.minX + 8, min(baseX + userDragOffset.width, bounds.maxX - desiredW - 8))
+        let targetY = max(bounds.minY + 8, min(baseY + userDragOffset.height, bounds.maxY - desiredH - 8))
 
         let newFrame = NSRect(x: targetX.rounded(), y: targetY.rounded(), width: desiredW.rounded(), height: desiredH.rounded())
         if abs(newFrame.origin.x - lastAppliedRect.origin.x) > 4
             || abs(newFrame.origin.y - lastAppliedRect.origin.y) > 4
             || abs(newFrame.width - lastAppliedRect.width) > 6
         {
+            isProgrammaticMove = true
             lastAppliedRect = newFrame
             panel.setFrame(newFrame, display: true)
+            isProgrammaticMove = false
         }
     }
 }
 
 struct SubtitleOverlayView: View {
     @ObservedObject var vm: AutoDubViewModel
-    var onDragChanged: (CGSize) -> Void = { _ in }
-    var onDragEnded: () -> Void = {}
     var onDoubleTapReset: () -> Void = {}
 
     var body: some View {
@@ -181,16 +172,6 @@ struct SubtitleOverlayView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1)
-        )
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                .onChanged { value in
-                    onDragChanged(value.translation)
-                }
-                .onEnded { _ in
-                    onDragEnded()
-                }
         )
         .onTapGesture(count: 2) {
             onDoubleTapReset()

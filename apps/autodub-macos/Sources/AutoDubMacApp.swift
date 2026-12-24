@@ -229,24 +229,31 @@ final class AutoDubViewModel: ObservableObject {
             }
 
             if detectedMedia.positionMs > 0 {
+                let prevPosMs = lastPosMs
                 let rawPos = detectedMedia.positionMs
-                let now = Date()
                 let effectivePos: UInt64
                 if detectedMedia.supportsJsControl {
                     effectivePos = rawPos
                 } else {
-                    // AX slider updates in 1s integer steps; interpolate smoothly between whole seconds
-                    // and add a 400ms lookahead lead so subtitles & voice never trail behind speech.
+                    // AX slider updates in 1s integer steps and can freeze at its last value when ytp-autohide hides the HUD.
+                    // Only re-anchor when AX reports a NEW position; otherwise let wall clock advance smoothly while playing.
                     if rawPos != lastRawClockMs {
                         lastRawClockMs = rawPos
-                        lastRawClockAt = now
+                        lastRawClockAt = Date()
+                        let leadMs: Double = detectedMedia.isPlaying ? 350.0 : 0.0
+                        let anchored = Double(rawPos) + leadMs
+                        let jumped = prevPosMs > 0 && abs(anchored - fallbackClockExactMs) >= 1800.0
+                        if prevPosMs == 0 || jumped || anchored > fallbackClockExactMs {
+                            fallbackClockExactMs = anchored
+                        }
+                    } else if detectedMedia.isPlaying {
+                        fallbackClockExactMs += elapsedMs
                     }
-                    let subSecondMs = lastRawClockAt.map { min(950.0, max(0.0, now.timeIntervalSince($0) * 1000.0)) } ?? 0.0
-                    effectivePos = rawPos + UInt64(subSecondMs) + (detectedMedia.isPlaying ? 400 : 0)
+                    effectivePos = fallbackClockMs
                 }
 
-                let jumpedBack = lastPosMs > 0 && effectivePos + 1500 < lastPosMs
-                let jumpedForward = lastPosMs > 0 && effectivePos > lastPosMs + 6500
+                let jumpedBack = prevPosMs > 0 && effectivePos + 1500 < prevPosMs
+                let jumpedForward = prevPosMs > 0 && effectivePos > prevPosMs + 6500
                 if jumpedBack || jumpedForward {
                     lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < effectivePos })
                     speech.stop()
@@ -256,6 +263,7 @@ final class AutoDubViewModel: ObservableObject {
                 fallbackClockExactMs = Double(effectivePos)
             } else if detectedMedia.isPlaying {
                 fallbackClockExactMs += elapsedMs
+                lastPosMs = fallbackClockMs
             }
         }
 

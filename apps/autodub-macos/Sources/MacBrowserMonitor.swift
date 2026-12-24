@@ -613,8 +613,58 @@ enum MacBrowserMonitor {
         return AXPlayerInfo()
     }
 
+    private static func readAXText(_ el: AXUIElement) -> String? {
+        for attr in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success,
+               let str = ref as? String, !str.isEmpty
+            {
+                return str
+            }
+        }
+        return nil
+    }
+
+    private static func findFirstClockInSubtree(_ el: AXUIElement, depth: Int = 0) -> UInt64? {
+        if let txt = readAXText(el), let ms = parseClockStringToMs(txt) {
+            return ms
+        }
+        if depth >= 3 { return nil }
+        var chRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &chRef) == .success,
+              let children = chRef as? [AXUIElement]
+        else { return nil }
+        for child in children.prefix(6) {
+            if let ms = findFirstClockInSubtree(child, depth: depth + 1) {
+                return ms
+            }
+        }
+        return nil
+    }
+
+    private static func parseAXValueDescriptionToMs(_ desc: String) -> UInt64? {
+        let lower = desc.lowercased()
+        // e.g. "1 Minutes 23 Seconds of 27 Minutes 38 Seconds" or "01:23 of 27:38"
+        let head = lower.components(separatedBy: " of ").first ?? lower
+        if let colonMs = parseClockStringToMs(head) { return colonMs }
+        var hours: UInt64 = 0
+        var mins: UInt64 = 0
+        var secs: UInt64 = 0
+        let tokens = head.split(whereSeparator: { $0.isWhitespace })
+        for (i, tok) in tokens.enumerated() where i > 0 {
+            guard let n = UInt64(tokens[i - 1]) else { continue }
+            if tok.hasPrefix("hour") || tok.hasPrefix("giờ") || tok.hasPrefix("hr") { hours = n }
+            else if tok.hasPrefix("min") || tok.hasPrefix("phút") { mins = n }
+            else if tok.hasPrefix("sec") || tok.hasPrefix("giây") { secs = n }
+        }
+        let total = hours * 3600 + mins * 60 + secs
+        return total > 0 ? total * 1000 : nil
+    }
+
     private static func inspectPlayerChildrenAX(root: AXUIElement, depth: Int, info: inout AXPlayerInfo) {
-        if depth > 8 { return }
+        if depth > 12 { return }
+        var roleRef: CFTypeRef?
+        let role = (AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success) ? (roleRef as? String ?? "") : ""
         var clsRef: CFTypeRef?
         let classes: [String] = (AXUIElementCopyAttributeValue(root, "AXDOMClassList" as CFString, &clsRef) == .success)
             ? (clsRef as? [String] ?? [])
@@ -624,12 +674,23 @@ enum MacBrowserMonitor {
             info.isAd = true
         }
 
-        if classes.contains("ytp-progress-bar") {
+        if role == "AXSlider" || classes.contains("ytp-progress-bar") {
             var valRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXValueAttribute as CFString, &valRef) == .success,
-               let secs = (valRef as? NSNumber)?.doubleValue, secs >= 0
-            {
-                info.positionMs = UInt64(secs * 1000.0)
+            if AXUIElementCopyAttributeValue(root, kAXValueAttribute as CFString, &valRef) == .success {
+                if let secs = (valRef as? NSNumber)?.doubleValue, secs >= 0 {
+                    info.positionMs = UInt64(secs * 1000.0)
+                } else if let str = valRef as? String, let secs = Double(str), secs >= 0 {
+                    info.positionMs = UInt64(secs * 1000.0)
+                }
+            }
+            if info.positionMs == nil {
+                var descRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(root, kAXValueDescriptionAttribute as CFString, &descRef) == .success,
+                   let desc = descRef as? String,
+                   let ms = parseAXValueDescriptionToMs(desc)
+                {
+                    info.positionMs = ms
+                }
             }
             var maxRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(root, kAXMaxValueAttribute as CFString, &maxRef) == .success,
@@ -639,22 +700,12 @@ enum MacBrowserMonitor {
             }
         }
 
-        if classes.contains("ytp-time-current") {
-            var valRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXValueAttribute as CFString, &valRef) == .success,
-               let text = valRef as? String, let ms = parseClockStringToMs(text)
-            {
-                info.positionMs = ms
-            }
+        if classes.contains("ytp-time-current"), let ms = findFirstClockInSubtree(root) {
+            info.positionMs = ms
         }
 
-        if classes.contains("ytp-time-duration") {
-            var valRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXValueAttribute as CFString, &valRef) == .success,
-               let text = valRef as? String, let ms = parseClockStringToMs(text)
-            {
-                info.durationMs = ms
-            }
+        if classes.contains("ytp-time-duration"), let ms = findFirstClockInSubtree(root) {
+            info.durationMs = ms
         }
 
         for attr in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
@@ -673,7 +724,7 @@ enum MacBrowserMonitor {
         guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let children = childrenRef as? [AXUIElement]
         else { return }
-        for child in children.prefix(24) {
+        for child in children.prefix(28) {
             inspectPlayerChildrenAX(root: child, depth: depth + 1, info: &info)
         }
     }

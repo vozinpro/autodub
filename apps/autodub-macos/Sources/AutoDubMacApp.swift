@@ -86,7 +86,13 @@ final class AutoDubViewModel: ObservableObject {
         self.duckVolume = d.object(forKey: "duckVolume") as? Float ?? 0.20
 
         self.languages = bridge.supportedLanguages()
-        self.accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: false)
+        let axNow = MacBrowserMonitor.isAccessibilityTrusted(prompt: false)
+        if !axNow && !d.bool(forKey: "axPromptedOnce") {
+            d.set(true, forKey: "axPromptedOnce")
+            self.accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: true)
+        } else {
+            self.accessibilityGranted = axNow
+        }
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("AutoDubTranslate", isDirectory: true)
@@ -112,15 +118,6 @@ final class AutoDubViewModel: ObservableObject {
 
     func requestAccessibility() {
         accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: true)
-    }
-
-    func nudgeTimeline(deltaMs: Int64) {
-        let next = max(0.0, fallbackClockExactMs + Double(deltaMs))
-        fallbackClockExactMs = next
-        let posMs = UInt64(next.rounded())
-        lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < posMs })
-        speech.stop()
-        isSpeaking = false
     }
 
     func openSpokenContentSettings() {
@@ -675,19 +672,6 @@ struct MacControlView: View {
                         Spacer()
                         Toggle("Đọc thuyết minh", isOn: $vm.voiceEnabled)
                         Button("Dừng câu") { vm.stopSpeechNow() }
-                    }
-
-                    if !vm.browser.hasPositionClock {
-                        HStack {
-                            Text("Chỉnh lệch giờ (khi chưa bật AX/JS):")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Button("-5s") { vm.nudgeTimeline(deltaMs: -5000) }
-                            Button("-1s") { vm.nudgeTimeline(deltaMs: -1000) }
-                            Button("+1s") { vm.nudgeTimeline(deltaMs: 1000) }
-                            Button("+5s") { vm.nudgeTimeline(deltaMs: 5000) }
-                        }
                     }
 
                     VStack(alignment: .leading, spacing: 4) {

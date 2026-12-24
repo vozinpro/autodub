@@ -2,18 +2,39 @@ import AppKit
 import SwiftUI
 
 private final class DraggableHostingView<Content: View>: NSHostingView<Content> {
+    var onDragBegin: (() -> Void)?
+    var onDragEnd: (() -> Void)?
+    var onDoubleTapReset: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        // Leave the top-right (-, +, X) button cluster interactive.
+        if pt.y >= bounds.height - 38 && pt.x >= bounds.width - 104 {
+            super.mouseDown(with: event)
+            return
+        }
+        if event.clickCount == 2 {
+            onDoubleTapReset?()
+            return
+        }
+        onDragBegin?()
+        window?.performDrag(with: event)
+        onDragEnd?()
+    }
 }
 
 @MainActor
-final class SubtitleOverlayController: NSObject, NSWindowDelegate {
+final class SubtitleOverlayController {
     private var panel: NSPanel?
     private var hostingView: DraggableHostingView<SubtitleOverlayView>?
     private var lastAppliedRect: NSRect = .zero
     private var lastAutoOrigin: NSPoint?
     private var lastVideoId: String?
     private var userDragOffset: CGSize = .zero
-    private var isProgrammaticMove = false
+    private var isDragging = false
 
     func update(state: AutoDubViewModel) {
         let shouldShow = state.autoDetectEnabled && state.showOverlay && state.overlayVisibleNow
@@ -35,30 +56,32 @@ final class SubtitleOverlayController: NSObject, NSWindowDelegate {
         panel?.orderFrontRegardless()
     }
 
-    nonisolated func windowDidMove(_ notification: Notification) {
-        Task { @MainActor [weak self] in
-            guard let self, !self.isProgrammaticMove, let panel = self.panel, let autoOrigin = self.lastAutoOrigin else {
-                return
-            }
-            self.userDragOffset = CGSize(
-                width: panel.frame.origin.x - autoOrigin.x,
-                height: panel.frame.origin.y - autoOrigin.y
-            )
-            self.lastAppliedRect = panel.frame
-        }
-    }
-
     func resetPosition() {
         userDragOffset = .zero
         lastAppliedRect = .zero
     }
 
-    private func createPanel(state: AutoDubViewModel) {
-        let view = SubtitleOverlayView(
-            vm: state,
-            onDoubleTapReset: { [weak self] in self?.resetPosition() }
+    private func handleDragBegin() {
+        isDragging = true
+    }
+
+    private func handleDragEnd() {
+        isDragging = false
+        guard let panel, let autoOrigin = lastAutoOrigin else { return }
+        userDragOffset = CGSize(
+            width: panel.frame.origin.x - autoOrigin.x,
+            height: panel.frame.origin.y - autoOrigin.y
         )
+        lastAppliedRect = panel.frame
+    }
+
+    private func createPanel(state: AutoDubViewModel) {
+        let view = SubtitleOverlayView(vm: state)
         let hosting = DraggableHostingView(rootView: view)
+        hosting.onDragBegin = { [weak self] in self?.handleDragBegin() }
+        hosting.onDragEnd = { [weak self] in self?.handleDragEnd() }
+        hosting.onDoubleTapReset = { [weak self] in self?.resetPosition() }
+
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let width: CGFloat = min(820, max(520, screen.width * 0.56))
         let height: CGFloat = 128
@@ -76,17 +99,16 @@ final class SubtitleOverlayController: NSObject, NSWindowDelegate {
         p.hasShadow = true
         // Status bar level ensures the subtitle overlay stays visible even above native macOS Fullscreen browser Spaces.
         p.level = .statusBar
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.isMovable = true
         p.isMovableByWindowBackground = true
-        p.delegate = self
         p.contentView = hosting
         self.panel = p
         self.hostingView = hosting
     }
 
     private func repositionPanel(state: AutoDubViewModel) {
-        guard let panel, let rect = state.browser.videoRectNS, rect.width >= 260, rect.height >= 140 else {
+        guard !isDragging, let panel, let rect = state.browser.videoRectNS, rect.width >= 260, rect.height >= 140 else {
             return
         }
 
@@ -108,17 +130,14 @@ final class SubtitleOverlayController: NSObject, NSWindowDelegate {
             || abs(newFrame.origin.y - lastAppliedRect.origin.y) > 4
             || abs(newFrame.width - lastAppliedRect.width) > 6
         {
-            isProgrammaticMove = true
             lastAppliedRect = newFrame
             panel.setFrame(newFrame, display: true)
-            isProgrammaticMove = false
         }
     }
 }
 
 struct SubtitleOverlayView: View {
     @ObservedObject var vm: AutoDubViewModel
-    var onDoubleTapReset: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -173,9 +192,6 @@ struct SubtitleOverlayView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.white.opacity(0.14), lineWidth: 1)
         )
-        .onTapGesture(count: 2) {
-            onDoubleTapReset()
-        }
         .padding(4)
     }
 }

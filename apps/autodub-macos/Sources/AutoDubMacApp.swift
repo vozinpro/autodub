@@ -119,6 +119,11 @@ final class AutoDubViewModel: ObservableObject {
         accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: true)
     }
 
+    func resetOverlayPosition() {
+        overlay.resetPosition()
+        overlay.update(state: self)
+    }
+
     func openSpokenContentSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent") {
             NSWorkspace.shared.open(url)
@@ -696,9 +701,26 @@ struct MacControlView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Độ mờ nền phụ đề: \(Int(vm.overlayOpacity * 100))%")
+                        Text("Âm lượng YouTube gốc khi đọc: \(Int((vm.duckVolume * 100).rounded()))%")
                             .font(.caption)
-                        Slider(value: $vm.overlayOpacity, in: 0.15...1.0, step: 0.05)
+                        Slider(value: $vm.duckVolume, in: 0.05...1.0, step: 0.05)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("Độ mờ nền phụ đề: \(Int((vm.overlayOpacity * 100).rounded()))%")
+                                .font(.caption)
+                            Spacer()
+                            Text("Cỡ chữ: \(Int(vm.fontSize))px")
+                                .font(.caption)
+                        }
+                        Slider(value: $vm.overlayOpacity, in: 0.0...1.0, step: 0.05)
+                        Slider(value: $vm.fontSize, in: 12...30, step: 1)
+                    }
+
+                    HStack {
+                        Button("Cân lại vị trí phụ đề") { vm.resetOverlayPosition() }
+                        Spacer()
                     }
                 }
                 .padding()

@@ -114,6 +114,15 @@ final class AutoDubViewModel: ObservableObject {
         accessibilityGranted = MacBrowserMonitor.isAccessibilityTrusted(prompt: true)
     }
 
+    func nudgeTimeline(deltaMs: Int64) {
+        let next = max(0.0, fallbackClockExactMs + Double(deltaMs))
+        fallbackClockExactMs = next
+        let posMs = UInt64(next.rounded())
+        lastSpokenIdx = session?.segments.lastIndex(where: { $0.endMs < posMs })
+        speech.stop()
+        isSpeaking = false
+    }
+
     func openSpokenContentSettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent") {
             NSWorkspace.shared.open(url)
@@ -666,6 +675,19 @@ struct MacControlView: View {
                         Spacer()
                         Toggle("Đọc thuyết minh", isOn: $vm.voiceEnabled)
                         Button("Dừng câu") { vm.stopSpeechNow() }
+                    }
+
+                    if !vm.browser.hasPositionClock {
+                        HStack {
+                            Text("Chỉnh lệch giờ (khi chưa bật AX/JS):")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Button("-5s") { vm.nudgeTimeline(deltaMs: -5000) }
+                            Button("-1s") { vm.nudgeTimeline(deltaMs: -1000) }
+                            Button("+1s") { vm.nudgeTimeline(deltaMs: 1000) }
+                            Button("+5s") { vm.nudgeTimeline(deltaMs: 5000) }
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 4) {

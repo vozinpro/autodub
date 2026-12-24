@@ -557,8 +557,33 @@ enum MacBrowserMonitor {
         return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000
     }
 
-    private static func findMoviePlayerAX(root: AXUIElement, depth: Int = 0) -> AXPlayerInfo {
-        if depth > 12 { return AXPlayerInfo() }
+    private static func findWebAreaAX(root: AXUIElement, depth: Int = 0) -> AXUIElement? {
+        if depth > 10 { return nil }
+        var roleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success,
+           let role = roleRef as? String,
+           role == "AXWebArea"
+        {
+            return root
+        }
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement]
+        else { return nil }
+        for child in children {
+            if let hit = findWebAreaAX(root: child, depth: depth + 1) {
+                return hit
+            }
+        }
+        return nil
+    }
+
+    private static func findMoviePlayerAX(root: AXUIElement, depth: Int = 0, budget: UnsafeMutablePointer<Int>? = nil) -> AXPlayerInfo {
+        if depth > 24 { return AXPlayerInfo() }
+        if let b = budget {
+            if b.pointee <= 0 { return AXPlayerInfo() }
+            b.pointee -= 1
+        }
         var domIdRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(root, "AXDOMIdentifier" as CFString, &domIdRef) == .success,
            let domId = domIdRef as? String,
@@ -579,8 +604,8 @@ enum MacBrowserMonitor {
         guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let children = childrenRef as? [AXUIElement]
         else { return AXPlayerInfo() }
-        for child in children.prefix(24) {
-            let hit = findMoviePlayerAX(root: child, depth: depth + 1)
+        for child in children.prefix(32) {
+            let hit = findMoviePlayerAX(root: child, depth: depth + 1, budget: budget)
             if hit.rect != nil || hit.isAd || hit.positionMs != nil {
                 return hit
             }
@@ -667,7 +692,9 @@ enum MacBrowserMonitor {
                title.localizedCaseInsensitiveContains("youtube")
             {
                 let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
-                let playerInfo = findMoviePlayerAX(root: win)
+                let searchRoot = findWebAreaAX(root: win) ?? win
+                var budget = 350
+                let playerInfo = findMoviePlayerAX(root: searchRoot, depth: 0, budget: &budget)
                 return (title, winRect, playerInfo)
             }
         }

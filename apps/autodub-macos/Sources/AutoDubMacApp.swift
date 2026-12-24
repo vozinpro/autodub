@@ -27,6 +27,7 @@ final class AutoDubViewModel: ObservableObject {
     @Published var errorText: String?
     @Published var languages: [SupportedLanguage] = []
     @Published var accessibilityGranted: Bool = false
+    @Published var watchdogStatus: String = "Chờ YouTube"
 
     private let bridge = AutoDubCoreBridge.shared
     private let speech = NativeSpeechEngine()
@@ -34,6 +35,7 @@ final class AutoDubViewModel: ObservableObject {
     private var timer: Timer?
     private var tickBusy = false
     private var titleToVideoId: [String: String] = [:]
+    private var stableVidSeen: (vid: String, title: String, since: Date)?
     private var failedCooldown: [String: Date] = [:]
     private var lastSpokenIdx: Int?
     private var calibStartedAt: Date?
@@ -154,6 +156,13 @@ final class AutoDubViewModel: ObservableObject {
         tickBusy = true
         defer {
             tickBusy = false
+            let activeVid = browser.videoId ?? titleToVideoId[browser.windowTitle]
+            let activePos = browser.positionMs > 0 ? browser.positionMs : fallbackClockMs
+            if autoDetectEnabled {
+                updateWatchdogSummary(detectedMedia: browser, resolvedVid: activeVid, posMs: activePos)
+            } else {
+                watchdogStatus = "Đã tạm tắt"
+            }
             overlay.update(state: self)
         }
 
@@ -171,7 +180,16 @@ final class AutoDubViewModel: ObservableObject {
         browser = detectedMedia
 
         if let vid = detectedMedia.videoId, !detectedMedia.windowTitle.isEmpty {
-            titleToVideoId[detectedMedia.windowTitle] = vid
+            let now = Date()
+            if let prev = stableVidSeen, prev.vid == vid, prev.title == detectedMedia.windowTitle {
+                if now.timeIntervalSince(prev.since) >= 1.4 {
+                    titleToVideoId[detectedMedia.windowTitle] = vid
+                }
+            } else {
+                stableVidSeen = (vid: vid, title: detectedMedia.windowTitle, since: now)
+            }
+        } else {
+            stableVidSeen = nil
         }
 
         if detectedMedia.isAdPlaying {
@@ -209,6 +227,7 @@ final class AutoDubViewModel: ObservableObject {
         }
 
         guard autoDetectEnabled else {
+            watchdogStatus = "Đã tạm tắt"
             phase = "Auto Dub đang tạm tắt"
             speech.stop()
             isSpeaking = false
@@ -216,18 +235,11 @@ final class AutoDubViewModel: ObservableObject {
         }
 
         let resolvedVid = detectedMedia.videoId ?? titleToVideoId[detectedMedia.windowTitle]
+        enforceVoiceWatchdog(detectedMedia: detectedMedia, resolvedVid: resolvedVid)
+
         if let vid = resolvedVid {
             if session?.videoId != vid || session?.targetLang != targetLang {
-                if session != nil {
-                    session = nil
-                    lastSpokenIdx = nil
-                    calibStartedAt = nil
-                    rateLocked = false
-                    lastPosMs = 0
-                    fallbackClockMs = 0
-                    speech.stop()
-                    isSpeaking = false
-                }
+                if session != nil { resetActiveSession() }
             }
             let desiredKey = "\(vid):\(targetLang)"
             let coolingDown = failedCooldown[desiredKey].map { Date().timeIntervalSince($0) < 20 } ?? false
@@ -239,16 +251,7 @@ final class AutoDubViewModel: ObservableObject {
                 return
             }
         } else if detectedMedia.detected, !detectedMedia.windowTitle.isEmpty {
-            if session != nil {
-                session = nil
-                lastSpokenIdx = nil
-                calibStartedAt = nil
-                rateLocked = false
-                lastPosMs = 0
-                fallbackClockMs = 0
-                speech.stop()
-                isSpeaking = false
-            }
+            if session != nil { resetActiveSession() }
             let queryTitle = cleanWindowTitle(detectedMedia.windowTitle)
             if !queryTitle.isEmpty, failedCooldown[queryTitle].map({ Date().timeIntervalSince($0) < 15 }) != true {
                 if let cachedVid = titleToVideoId[queryTitle] {
@@ -263,15 +266,8 @@ final class AutoDubViewModel: ObservableObject {
             return
         } else {
             if session != nil || loadingKey != nil {
-                session = nil
                 loadingKey = nil
-                lastSpokenIdx = nil
-                calibStartedAt = nil
-                rateLocked = false
-                lastPosMs = 0
-                fallbackClockMs = 0
-                speech.stop()
-                isSpeaking = false
+                resetActiveSession()
             }
             phase = "Đang chờ bạn mở YouTube trên Safari / Chrome / Cốc Cốc..."
             return
@@ -327,14 +323,77 @@ final class AutoDubViewModel: ObservableObject {
             ) {
                 if dir.segmentIndex < active.segments.count,
                    let tr = active.segments[dir.segmentIndex].textTranslated,
-                   !tr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                   !tr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   active.videoId == resolvedVid,
+                   !detectedMedia.isAdPlaying,
+                   detectedMedia.isPlaying
                 {
                     lastSpokenIdx = active.segments[dir.segmentIndex].id
                     isSpeaking = true
-                    speech.speak(text: tr, targetLang: targetLang, rate: dir.speechRate, voicePref: voicePref)
+                    speech.speak(
+                        text: tr,
+                        targetLang: targetLang,
+                        rate: dir.speechRate,
+                        voicePref: voicePref,
+                        videoId: active.videoId,
+                        segmentId: active.segments[dir.segmentIndex].id
+                    )
                 }
             }
         }
+    }
+
+    private func resetActiveSession() {
+        session = nil
+        lastSpokenIdx = nil
+        calibStartedAt = nil
+        rateLocked = false
+        lastPosMs = 0
+        fallbackClockMs = 0
+        speech.stop()
+        isSpeaking = false
+    }
+
+    private func enforceVoiceWatchdog(detectedMedia: MacBrowserMedia, resolvedVid: String?) {
+        guard speech.isSpeaking else { return }
+        let mismatchVideo = (resolvedVid == nil) || (speech.speakingVideoId != resolvedVid) || (session?.videoId != resolvedVid)
+        if !detectedMedia.detected || detectedMedia.isAdPlaying || !detectedMedia.isPlaying || !voiceEnabled || mismatchVideo {
+            speech.stop()
+            isSpeaking = false
+        }
+    }
+
+    private func updateWatchdogSummary(detectedMedia: MacBrowserMedia, resolvedVid: String?, posMs: UInt64) {
+        let mode: String
+        if detectedMedia.supportsJsControl {
+            mode = "Safari/Browser JS"
+        } else if accessibilityGranted && detectedMedia.hasPositionClock {
+            mode = "Accessibility UI (không cần JS)"
+        } else if accessibilityGranted {
+            mode = "URL + IOKit + AX"
+        } else {
+            mode = "URL + IOKit (không cần JS)"
+        }
+        let vidLabel = resolvedVid ?? "chưa rõ"
+        let voiceState: String
+        if speech.isSpeaking {
+            let sv = speech.speakingVideoId ?? "?"
+            let seg = speech.speakingSegmentId.map { "#\($0 + 1)" } ?? ""
+            voiceState = sv == resolvedVid ? "Đọc khớp \(sv) \(seg)" : "Lệch (\(sv) != \(vidLabel)) → đã ngắt"
+        } else {
+            voiceState = "Chờ câu kế"
+        }
+        let sec = posMs / 1000
+        watchdogStatus = "\(mode) · Video: \(vidLabel) (\(sec)s) · Voice: \(voiceState)"
+    }
+
+    private static func extractInitialSeekMs(from urlStr: String?) -> UInt64 {
+        guard let urlStr, let comps = URLComponents(string: urlStr) else { return 0 }
+        let raw = comps.queryItems?.first(where: { $0.name == "t" || $0.name == "start" })?.value
+        guard let raw, !raw.isEmpty else { return 0 }
+        let cleaned = raw.trimmingCharacters(in: CharacterSet(charactersIn: "sS"))
+        if let secs = UInt64(cleaned) { return secs * 1000 }
+        return 0
     }
 
     private func cleanWindowTitle(_ title: String) -> String {
@@ -372,6 +431,9 @@ final class AutoDubViewModel: ObservableObject {
         lastSpokenIdx = nil
         calibStartedAt = nil
         rateLocked = false
+        let seedMs = Self.extractInitialSeekMs(from: browser.url)
+        lastPosMs = 0
+        fallbackClockMs = seedMs
         phase = "Đang tải phụ đề (\(videoId))..."
         primarySubtitleText = phase
         secondarySubtitleText = ""
@@ -536,6 +598,16 @@ struct MacControlView: View {
                     .background(Color.orange.opacity(0.14))
                     .cornerRadius(10)
                 }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Giám sát đồng bộ (Watchdog): \(vm.watchdogStatus)")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color(NSColor.controlBackgroundColor))
+                .cornerRadius(10)
 
                 HStack {
                     Text("Giọng hiện tại: \(vm.currentVoiceSummary)")

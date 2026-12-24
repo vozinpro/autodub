@@ -7,6 +7,8 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
     private var audioPlayer: AVAudioPlayer?
     private(set) var isSpeaking: Bool = false
     private(set) var speakingStartedAt: Date?
+    private(set) var speakingVideoId: String?
+    private(set) var speakingSegmentId: Int?
     private var speakGen: UInt64 = 0
     var onSpeechFinished: (() -> Void)?
 
@@ -39,7 +41,7 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         return "Google Online TTS"
     }
 
-    func speak(text: String, targetLang: String, rate: Float, voicePref: String) {
+    func speak(text: String, targetLang: String, rate: Float, voicePref: String, videoId: String? = nil, segmentId: Int? = nil) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
@@ -48,6 +50,8 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         let myGen = speakGen
         isSpeaking = true
         speakingStartedAt = Date()
+        speakingVideoId = videoId
+        speakingSegmentId = segmentId
         configureAudioSession(duck: true)
 
         if voicePref != "google_tts", let voice = pickSystemVoice(for: targetLang, voicePref: voicePref) {
@@ -72,6 +76,8 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         audioPlayer = nil
         isSpeaking = false
         speakingStartedAt = nil
+        speakingVideoId = nil
+        speakingSegmentId = nil
         configureAudioSession(duck: false)
     }
 
@@ -145,6 +151,8 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         if let expectedGen, speakGen != expectedGen { return }
         isSpeaking = false
         speakingStartedAt = nil
+        speakingVideoId = nil
+        speakingSegmentId = nil
         configureAudioSession(duck: false)
         onSpeechFinished?()
     }

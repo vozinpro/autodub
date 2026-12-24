@@ -102,6 +102,20 @@ enum MacBrowserMonitor {
         return AXIsProcessTrustedWithOptions(options)
     }
 
+    private static var lastDiagWrite = Date.distantPast
+    private static func writeAXDiag(_ text: String) {
+        let now = Date()
+        guard now.timeIntervalSince(lastDiagWrite) >= 1.5 else { return }
+        lastDiagWrite = now
+        if let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("AutoDubTranslate", isDirectory: true)
+        {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("ax_diag.txt")
+            try? text.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
     static func detectActiveYouTube(
         preferredBundleId: String?,
         duckVolume: Float?,
@@ -448,9 +462,12 @@ enum MacBrowserMonitor {
             } else {
                 playing = true
             }
-            if isAccessibilityTrusted(prompt: false),
-               let (_, _, axPlayer) = readYouTubeWindowAX(pid: pid)
+            let axTrusted = isAccessibilityTrusted(prompt: false)
+            var diagLines = ["axTrusted=\(axTrusted) pid=\(pid) tabTitle=\(title)"]
+            if axTrusted,
+               let (axWinTitle, _, axPlayer) = readYouTubeWindowAX(pid: pid, diag: &diagLines)
             {
+                diagLines.append("axWin=\(axWinTitle) rect=\(String(describing: axPlayer.rect)) posMs=\(String(describing: axPlayer.positionMs)) durMs=\(String(describing: axPlayer.durationMs)) isAd=\(axPlayer.isAd)")
                 if let pr = axPlayer.rect {
                     videoRectNS = pr
                 }
@@ -465,6 +482,7 @@ enum MacBrowserMonitor {
                     durMs = axDur
                 }
             }
+            writeAXDiag(diagLines.joined(separator: "\n"))
         }
 
         if videoRectNS == nil, let wb = winBounds {
@@ -578,17 +596,22 @@ enum MacBrowserMonitor {
         return nil
     }
 
-    private static func findMoviePlayerAX(root: AXUIElement, depth: Int = 0, budget: UnsafeMutablePointer<Int>? = nil) -> AXPlayerInfo {
-        if depth > 24 { return AXPlayerInfo() }
+    private static func findMoviePlayerAX(root: AXUIElement, depth: Int = 0, budget: UnsafeMutablePointer<Int>? = nil, diag: inout [String]) -> AXPlayerInfo {
+        if depth > 28 { return AXPlayerInfo() }
         if let b = budget {
             if b.pointee <= 0 { return AXPlayerInfo() }
             b.pointee -= 1
         }
         var domIdRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, "AXDOMIdentifier" as CFString, &domIdRef) == .success,
-           let domId = domIdRef as? String,
-           domId == "movie_player"
-        {
+        let domId = (AXUIElementCopyAttributeValue(root, "AXDOMIdentifier" as CFString, &domIdRef) == .success) ? (domIdRef as? String ?? "") : ""
+        var roleRef: CFTypeRef?
+        let role = (AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success) ? (roleRef as? String ?? "") : ""
+
+        if domId == "masthead-container" || domId == "guide" || domId == "related" || domId == "comments" {
+            return AXPlayerInfo()
+        }
+
+        if domId == "movie_player" {
             var info = AXPlayerInfo()
             info.rect = axRect(root)
             var clsRef: CFTypeRef?
@@ -596,16 +619,22 @@ enum MacBrowserMonitor {
                let classes = clsRef as? [String]
             {
                 info.isAd = classes.contains("ad-showing") || classes.contains("ad-interrupting")
+                diag.append("found movie_player classes=\(classes.joined(separator: ","))")
+            } else {
+                diag.append("found movie_player (no classList)")
             }
-            inspectPlayerChildrenAX(root: root, depth: 0, info: &info)
+            inspectPlayerChildrenAX(root: root, depth: 0, info: &info, diag: &diag)
             return info
+        }
+        if role == "AXSlider" {
+            diag.append("loose AXSlider at depth=\(depth) dom=\(domId)")
         }
         var childrenRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let children = childrenRef as? [AXUIElement]
         else { return AXPlayerInfo() }
-        for child in children.prefix(32) {
-            let hit = findMoviePlayerAX(root: child, depth: depth + 1, budget: budget)
+        for child in children.prefix(48) {
+            let hit = findMoviePlayerAX(root: child, depth: depth + 1, budget: budget, diag: &diag)
             if hit.rect != nil || hit.isAd || hit.positionMs != nil {
                 return hit
             }
@@ -661,7 +690,7 @@ enum MacBrowserMonitor {
         return total > 0 ? total * 1000 : nil
     }
 
-    private static func inspectPlayerChildrenAX(root: AXUIElement, depth: Int, info: inout AXPlayerInfo) {
+    private static func inspectPlayerChildrenAX(root: AXUIElement, depth: Int, info: inout AXPlayerInfo, diag: inout [String]) {
         if depth > 12 { return }
         var roleRef: CFTypeRef?
         let role = (AXUIElementCopyAttributeValue(root, kAXRoleAttribute as CFString, &roleRef) == .success) ? (roleRef as? String ?? "") : ""
@@ -676,21 +705,19 @@ enum MacBrowserMonitor {
 
         if role == "AXSlider" || classes.contains("ytp-progress-bar") {
             var valRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXValueAttribute as CFString, &valRef) == .success {
+            let valOk = AXUIElementCopyAttributeValue(root, kAXValueAttribute as CFString, &valRef)
+            var descRef: CFTypeRef?
+            let descOk = AXUIElementCopyAttributeValue(root, kAXValueDescriptionAttribute as CFString, &descRef)
+            diag.append("slider role=\(role) cls=\(classes.joined(separator: ",")) valOk=\(valOk == .success) val=\(String(describing: valRef)) descOk=\(descOk == .success) desc=\(String(describing: descRef))")
+            if valOk == .success {
                 if let secs = (valRef as? NSNumber)?.doubleValue, secs >= 0 {
                     info.positionMs = UInt64(secs * 1000.0)
                 } else if let str = valRef as? String, let secs = Double(str), secs >= 0 {
                     info.positionMs = UInt64(secs * 1000.0)
                 }
             }
-            if info.positionMs == nil {
-                var descRef: CFTypeRef?
-                if AXUIElementCopyAttributeValue(root, kAXValueDescriptionAttribute as CFString, &descRef) == .success,
-                   let desc = descRef as? String,
-                   let ms = parseAXValueDescriptionToMs(desc)
-                {
-                    info.positionMs = ms
-                }
+            if info.positionMs == nil, descOk == .success, let desc = descRef as? String {
+                info.positionMs = parseAXValueDescriptionToMs(desc)
             }
             var maxRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(root, kAXMaxValueAttribute as CFString, &maxRef) == .success,
@@ -700,8 +727,11 @@ enum MacBrowserMonitor {
             }
         }
 
-        if classes.contains("ytp-time-current"), let ms = findFirstClockInSubtree(root) {
-            info.positionMs = ms
+        if classes.contains("ytp-time-current") {
+            let txt = readAXText(root)
+            let ms = findFirstClockInSubtree(root)
+            diag.append("time-current txt=\(String(describing: txt)) ms=\(String(describing: ms))")
+            if let ms { info.positionMs = ms }
         }
 
         if classes.contains("ytp-time-duration"), let ms = findFirstClockInSubtree(root) {
@@ -725,31 +755,44 @@ enum MacBrowserMonitor {
               let children = childrenRef as? [AXUIElement]
         else { return }
         for child in children.prefix(28) {
-            inspectPlayerChildrenAX(root: child, depth: depth + 1, info: &info)
+            inspectPlayerChildrenAX(root: child, depth: depth + 1, info: &info, diag: &diag)
         }
     }
 
-    private static func readYouTubeWindowAX(pid: pid_t) -> (String, NSRect?, AXPlayerInfo)? {
+    private static func readYouTubeWindowAX(pid: pid_t, diag: inout [String]) -> (String, NSRect?, AXPlayerInfo)? {
         let appElem = AXUIElementCreateApplication(pid)
         var windowsRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+        let winErr = AXUIElementCopyAttributeValue(appElem, kAXWindowsAttribute as CFString, &windowsRef)
+        guard winErr == .success,
               let windows = windowsRef as? [AXUIElement]
-        else { return nil }
-
-        for win in windows {
+        else {
+            diag.append("kAXWindows err=\(winErr.rawValue)")
+            return nil
+        }
+        diag.append("axWindows count=\(windows.count)")
+        for (idx, win) in windows.enumerated() {
             var titleRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef) == .success,
-               let title = titleRef as? String,
-               title.localizedCaseInsensitiveContains("youtube")
-            {
-                let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
-                let searchRoot = findWebAreaAX(root: win) ?? win
-                var budget = 350
-                let playerInfo = findMoviePlayerAX(root: searchRoot, depth: 0, budget: &budget)
-                return (title, winRect, playerInfo)
+            let title = (AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleRef) == .success) ? (titleRef as? String ?? "") : ""
+            diag.append("win[\(idx)] title=\(title)")
+            let webArea = findWebAreaAX(root: win)
+            if idx == 0 || title.localizedCaseInsensitiveContains("youtube") || webArea != nil {
+                if let wa = webArea {
+                    let winRect = axRect(win) ?? cgWindowBoundsForPid(pid: pid)
+                    var budget = 2500
+                    let playerInfo = findMoviePlayerAX(root: wa, depth: 0, budget: &budget, diag: &diag)
+                    diag.append("budgetLeft=\(budget)")
+                    return (title, winRect, playerInfo)
+                } else {
+                    diag.append("no AXWebArea in win[\(idx)]")
+                }
             }
         }
         return nil
+    }
+
+    private static func readYouTubeWindowAX(pid: pid_t) -> (String, NSRect?, AXPlayerInfo)? {
+        var dummy: [String] = []
+        return readYouTubeWindowAX(pid: pid, diag: &dummy)
     }
 
     private static func readYouTubeFromCGWindows(runningApps: [NSRunningApplication], nowPlaying: NowPlayingSnapshot) -> MacBrowserMedia? {

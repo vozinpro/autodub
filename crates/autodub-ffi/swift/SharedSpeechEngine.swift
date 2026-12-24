@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 
+@MainActor
 final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
     private let synth = AVSpeechSynthesizer()
     private var audioPlayer: AVAudioPlayer?
@@ -121,7 +122,7 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         var req = URLRequest(url: url)
         req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 guard let self, self.speakGen == gen, let data, data.count > 256 else {
                     self?.finishSpeech(expectedGen: gen)
                     return
@@ -148,14 +149,14 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
         onSpeechFinished?()
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { [weak self] in
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
             self?.finishSpeech()
         }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { [weak self] in
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
             self?.isSpeaking = false
             self?.speakingStartedAt = nil
             self?.configureAudioSession(duck: false)
@@ -164,8 +165,8 @@ final class NativeSpeechEngine: NSObject, AVSpeechSynthesizerDelegate {
 }
 
 extension NativeSpeechEngine: AVAudioPlayerDelegate {
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        DispatchQueue.main.async { [weak self] in
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
             self?.finishSpeech()
         }
     }

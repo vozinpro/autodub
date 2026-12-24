@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class SubtitleOverlayController {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<SubtitleOverlayView>?

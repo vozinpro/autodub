@@ -64,7 +64,7 @@ enum AutoDubFFIError: LocalizedError {
     }
 }
 
-final class AutoDubCoreBridge {
+final class AutoDubCoreBridge: @unchecked Sendable {
     static let shared = AutoDubCoreBridge()
     private init() {}
 
